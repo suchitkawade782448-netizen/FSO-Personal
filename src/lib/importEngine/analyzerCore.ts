@@ -7,8 +7,10 @@ import {
 } from './keyResolver';
 import {
   computeBusinessContentHash,
+  computeRowDuplicateContentHash,
   normalizeFssaiDigits,
   normalizeImprovementRow,
+  normalizeWhitespaceCollapse,
   type NormalizedImprovementRowResult,
   type RawMappedRowInput,
 } from './normalizer';
@@ -160,18 +162,32 @@ export function analyzeWorkbookRowsCore(params: {
     }
   }
 
-  // Pass 1: Resolve business keys and count intra-file occurrences to catch DUPLICATE_IN_UPLOAD
-  const keyOccurrences = new Map<string, number[]>();
+  // Pass 1: Resolve business keys & compute full-row content hashes (all columns except Sr. No.)
+  const explicitKeyOccurrences = new Map<string, number[]>();
+  const baseKeyOccurrences = new Map<string, number[]>();
+  const fullRowDupOccurrences = new Map<string, number[]>();
   const licToAnchors = new Map<string, Set<string>>();
-  const rowKeys = normalizedRows.map((norm) => {
+
+  const rowMeta = normalizedRows.map((norm) => {
     const resolved = resolveImprovementBusinessKey({
       explicitRef: norm.explicitRef,
       canonical: norm.canonical,
     });
+    const fullRowDupHash = computeRowDuplicateContentHash(norm.canonical);
     if (resolved.businessKey && norm.validationErrors.length === 0) {
-      const arr = keyOccurrences.get(resolved.businessKey) || [];
-      arr.push(norm.rowNumber);
-      keyOccurrences.set(resolved.businessKey, arr);
+      if (resolved.keyTier === 'explicit_ref') {
+        const arr = explicitKeyOccurrences.get(resolved.businessKey) || [];
+        arr.push(norm.rowNumber);
+        explicitKeyOccurrences.set(resolved.businessKey, arr);
+      } else {
+        const dupArr = fullRowDupOccurrences.get(fullRowDupHash) || [];
+        dupArr.push(norm.rowNumber);
+        fullRowDupOccurrences.set(fullRowDupHash, dupArr);
+
+        const baseArr = baseKeyOccurrences.get(resolved.businessKey) || [];
+        baseArr.push(norm.rowNumber);
+        baseKeyOccurrences.set(resolved.businessKey, baseArr);
+      }
 
       const rowLicDigits = normalizeFssaiDigits(norm.canonical.fssaiNo);
       if (rowLicDigits.length >= 12 && resolved.shopAnchor) {
@@ -180,14 +196,48 @@ export function analyzeWorkbookRowsCore(params: {
         licToAnchors.set(rowLicDigits, anchorSet);
       }
     }
-    return resolved;
+    return { resolved, fullRowDupHash, disambigNote: '' };
   });
+
+  // Pass 1.5: If natural-composite rows share a key prefix (e.g. same FSSAI + 1st 3 words + date)
+  // WITHOUT matching across all columns, disambiguate cleanly so distinct details never block each other.
+  for (let i = 0; i < normalizedRows.length; i++) {
+    const meta = rowMeta[i];
+    const norm = normalizedRows[i];
+    const baseKey = meta.resolved.businessKey;
+    if (!baseKey || meta.resolved.keyTier === 'explicit_ref' || norm.validationErrors.length > 0) {
+      continue;
+    }
+
+    const fullOcc = fullRowDupOccurrences.get(meta.fullRowDupHash) || [];
+    if (fullOcc.length > 1) continue;
+
+    const baseOcc = baseKeyOccurrences.get(baseKey) || [];
+    if (baseOcc.length > 1) {
+      const existingHit = existingByKey.get(baseKey);
+      const matchesExistingIdentity =
+        existingHit &&
+        normalizeWhitespaceCollapse(existingHit.businessData.shopName).toLowerCase() ===
+          normalizeWhitespaceCollapse(norm.canonical.shopName).toLowerCase() &&
+        normalizeWhitespaceCollapse(existingHit.businessData.address).toLowerCase() ===
+          normalizeWhitespaceCollapse(norm.canonical.address).toLowerCase();
+
+      const otherRows = baseOcc.filter((n) => n !== norm.rowNumber);
+      if (!matchesExistingIdentity) {
+        meta.resolved = {
+          ...meta.resolved,
+          businessKey: `${baseKey}~v:${meta.fullRowDupHash.slice(0, 8)}`,
+        };
+      }
+      meta.disambigNote = `Shares FSSAI/Date prefix with Row #${otherRows.join(', #')} — kept separate because Name, Address, or column details differ.`;
+    }
+  }
 
   // Track which existing records already matched Level-1 directly (for Tier-3 date-drift re-link)
   const matchedExistingIds = new Set<string>();
-  for (const rk of rowKeys) {
-    if (rk.businessKey) {
-      const hit = existingByKey.get(rk.businessKey);
+  for (const meta of rowMeta) {
+    if (meta.resolved.businessKey) {
+      const hit = existingByKey.get(meta.resolved.businessKey);
       if (hit) matchedExistingIds.add(hit.id);
     }
   }
@@ -202,7 +252,7 @@ export function analyzeWorkbookRowsCore(params: {
 
   for (let i = 0; i < normalizedRows.length; i++) {
     const norm = normalizedRows[i];
-    const resolved = rowKeys[i];
+    const { resolved, fullRowDupHash, disambigNote } = rowMeta[i];
     const incomingHash = computeBusinessContentHash(norm.canonical);
     const allErrors = [...norm.validationErrors];
     if (resolved.error && !allErrors.includes(resolved.error)) {
@@ -215,11 +265,15 @@ export function analyzeWorkbookRowsCore(params: {
         `Shared FSSAI ${rowLicDigits} appears on multiple distinct shops in this Excel — please verify if copy-pasted.`
       );
     }
+    if (disambigNote) {
+      allWarnings.push(disambigNote);
+    }
 
     let classification: RecordClassification;
     let resolution: StagingResolution;
     let existing: RegisterRecordEntity | undefined;
     let collidingRowNumbers: number[] | undefined;
+    let duplicateGroupKey: string | undefined;
     let changedFields: ImportStagingRecord['changedFields'] = [];
     let blankPreservedFields: string[] = [];
     let effectiveHash = incomingHash;
@@ -230,11 +284,18 @@ export function analyzeWorkbookRowsCore(params: {
       resolution = 'blocked_invalid';
       invalidRows++;
     } else {
-      const occ = keyOccurrences.get(resolved.businessKey) || [];
+      const occ =
+        resolved.keyTier === 'explicit_ref'
+          ? explicitKeyOccurrences.get(resolved.businessKey) || []
+          : fullRowDupOccurrences.get(fullRowDupHash) || [];
       if (occ.length > 1) {
         classification = 'DUPLICATE_IN_UPLOAD';
         resolution = 'blocked_duplicate';
         collidingRowNumbers = occ;
+        duplicateGroupKey =
+          resolved.keyTier === 'explicit_ref'
+            ? `explicit:${resolved.businessKey}`
+            : `full:${fullRowDupHash}`;
         duplicateRows++;
         reviewRequiredRows++;
       } else {
@@ -297,6 +358,7 @@ export function analyzeWorkbookRowsCore(params: {
       registerType: mapping.registerType,
       rowNumber: norm.rowNumber,
       collidingRowNumbers,
+      duplicateGroupKey,
       businessKey: resolved.businessKey,
       keyTier: resolved.keyTier,
       classification,

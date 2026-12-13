@@ -445,3 +445,15 @@ export function buildComparableHashInput(data: CanonicalImprovementBusinessData)
 export function computeBusinessContentHash(data: CanonicalImprovementBusinessData): string {
   return computeCanonicalObjectSha256(buildComparableHashInput(data));
 }
+
+/**
+ * Full-row normalized fingerprint across EVERY business column (Shop Name, Address,
+ * Owner, Ward, FSSAI, FSO, Inspection Date, Notices, Replies, Follow-Up, Hearing,
+ * Post-Inspection, Recommendation, Suspension, Appeal, Remark, Closed Status, and Custom Columns),
+ * excluding only the sequential row index (`srNo`), to verify true exact row duplicates.
+ */
+export function computeRowDuplicateContentHash(data: CanonicalImprovementBusinessData): string {
+  const input = buildComparableHashInput(data);
+  delete input.srNo;
+  return computeCanonicalObjectSha256(input);
+}

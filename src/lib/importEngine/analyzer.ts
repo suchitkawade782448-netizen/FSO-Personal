@@ -12,12 +12,15 @@ import {
 } from './columnMapper';
 import { parseExcelWorkbookForImport } from './excelParser';
 import { computeFieldLevelDiffs, resolveEffectiveMergedBusinessData } from './hashAndDiff';
+import { getRegisterImportConfig } from './registry';
 import type {
   ColumnMappingAnalysis,
   ImportBatchRecord,
   ImportStagingRecord,
   ParsedWorkbookAnalysis,
   RecordClassification,
+  RegisterImportConfig,
+  RegisterRecordEntity,
   RegisterType,
   StagingResolution,
 } from './types';
@@ -427,116 +430,418 @@ export async function revalidateStaleConflictsForBatch(batchId: string): Promise
   const batch = await db.importBatches.get(batchId);
   if (!batch) return null;
 
+  const cfg = getRegisterImportConfig(batch.registerType);
   const allStaging = await db.importStagingRecords.where('batchId').equals(batchId).toArray();
   const liveRegs = await db.registerRecords.where('registerType').equals(batch.registerType).toArray();
   const liveByKey = new Map(liveRegs.map((r) => [r.businessKey, r]));
 
-  const refreshed: ImportStagingRecord[] = [];
-  let newRows = 0;
-  let unchangedRows = 0;
-  let modifiedRows = 0;
-  let duplicateRows = 0;
-  let invalidRows = 0;
-  let reviewRequiredRows = 0;
-
-  for (const row of allStaging) {
-    if (row.classification === 'INVALID_RECORD') {
-      invalidRows++;
-      refreshed.push(row);
-      continue;
+  const refreshed = allStaging.map((row) => {
+    if (row.classification === 'INVALID_RECORD' || row.classification === 'DUPLICATE_IN_UPLOAD') {
+      return row;
     }
-    if (row.classification === 'DUPLICATE_IN_UPLOAD') {
-      duplicateRows++;
-      reviewRequiredRows++;
-      refreshed.push(row);
-      continue;
-    }
-
-    const live = liveByKey.get(row.businessKey);
-    if (!live) {
-      newRows++;
-      refreshed.push({
-        ...row,
-        classification: 'NEW_RECORD',
-        resolution: 'insert',
-        existingData: undefined,
-        existingRecordId: undefined,
-        existingEntityId: undefined,
-        existingShopId: undefined,
-        existingContentHash: undefined,
-        expectedVersion: undefined,
-        changedFields: [],
-      });
-      continue;
-    }
-
-    const presenceMap = rebuildPresenceMap(row);
-    const mergeRes = resolveEffectiveMergedBusinessData({
-      existing: live.businessData,
-      incoming: row.incomingData,
-      presenceMap,
-      clearApprovedFields: row.clearApprovedFields,
+    const nextRow = classifyRowAgainstExistingRecord({
+      row,
+      live: liveByKey.get(row.businessKey),
+      updatePolicy: cfg.updatePolicy,
     });
-    const diffRes = computeFieldLevelDiffs({
-      existing: live.businessData,
-      effectiveMerged: mergeRes.merged,
-      incoming: row.incomingData,
-      presenceMap,
-      blankPreservedFields: mergeRes.blankPreservedFields,
-    });
-
-    if (!diffRes.hasAnyBusinessChange) {
-      unchangedRows++;
-      refreshed.push({
-        ...row,
-        classification: 'UNCHANGED_RECORD',
-        resolution: 'skip_unchanged',
-        existingData: live.businessData,
-        existingRecordId: live.id,
-        existingEntityId: live.entityId,
-        existingShopId: live.shopId,
-        existingContentHash: live.contentHash,
-        incomingContentHash: diffRes.effectiveMergedHash,
-        expectedVersion: live.version,
-        changedFields: diffRes.diffs,
-        blankPreservedFields: mergeRes.blankPreservedFields,
-      });
-    } else {
-      modifiedRows++;
-      reviewRequiredRows++;
-      refreshed.push({
-        ...row,
-        classification: 'MODIFIED_RECORD',
-        resolution: row.resolution === 'conflict_stale' || row.resolution === 'insert' ? 'pending' : row.resolution,
-        existingData: live.businessData,
-        existingRecordId: live.id,
-        existingEntityId: live.entityId,
-        existingShopId: live.shopId,
-        existingContentHash: live.contentHash,
-        incomingContentHash: diffRes.effectiveMergedHash,
-        expectedVersion: live.version,
-        changedFields: diffRes.diffs,
-        blankPreservedFields: mergeRes.blankPreservedFields,
-      });
+    if (nextRow.classification === 'MODIFIED_RECORD' && row.resolution === 'conflict_stale') {
+      return { ...nextRow, resolution: 'pending' as const };
     }
-  }
+    return nextRow;
+  });
 
   const nextBatch: ImportBatchRecord = {
-    ...batch,
+    ...recalculateBatchCountersFromStaging(batch, refreshed),
     importStatus: 'analyzed',
-    newRows,
-    unchangedRows,
-    modifiedRows,
-    duplicateRows,
-    invalidRows,
-    reviewRequiredRows,
-    conflictCount: 0,
     errorMessage: undefined,
   };
 
   await db.transaction('rw', [db.importBatches, db.importStagingRecords], async () => {
     await db.importBatches.put(nextBatch);
     await db.importStagingRecords.bulkPut(refreshed);
+  });
+
+  return nextBatch;
+}
+
+function classifyRowAgainstExistingRecord(params: {
+  row: ImportStagingRecord;
+  live?: RegisterRecordEntity;
+  updatePolicy: RegisterImportConfig['updatePolicy'];
+}): ImportStagingRecord {
+  if (!params.live) {
+    return {
+      ...params.row,
+      classification: 'NEW_RECORD',
+      resolution: 'insert',
+      collidingRowNumbers: undefined,
+      duplicateDropped: undefined,
+      existingData: undefined,
+      existingRecordId: undefined,
+      existingEntityId: undefined,
+      existingShopId: undefined,
+      existingContentHash: undefined,
+      expectedVersion: undefined,
+      changedFields: [],
+    };
+  }
+
+  const presenceMap = rebuildPresenceMap(params.row);
+  const mergeRes = resolveEffectiveMergedBusinessData({
+    existing: params.live.businessData,
+    incoming: params.row.incomingData,
+    presenceMap,
+    clearApprovedFields: params.row.clearApprovedFields,
+  });
+  const diffRes = computeFieldLevelDiffs({
+    existing: params.live.businessData,
+    effectiveMerged: mergeRes.merged,
+    incoming: params.row.incomingData,
+    presenceMap,
+    blankPreservedFields: mergeRes.blankPreservedFields,
+  });
+
+  if (!diffRes.hasAnyBusinessChange) {
+    return {
+      ...params.row,
+      classification: 'UNCHANGED_RECORD',
+      resolution: 'skip_unchanged',
+      collidingRowNumbers: undefined,
+      duplicateDropped: undefined,
+      existingData: params.live.businessData,
+      existingRecordId: params.live.id,
+      existingEntityId: params.live.entityId,
+      existingShopId: params.live.shopId,
+      existingContentHash: params.live.contentHash,
+      incomingContentHash: diffRes.effectiveMergedHash,
+      expectedVersion: params.live.version,
+      changedFields: diffRes.diffs,
+      blankPreservedFields: mergeRes.blankPreservedFields,
+    };
+  }
+
+  const preservedDecision =
+    params.row.resolution === 'accept_incoming' ||
+    params.row.resolution === 'keep_existing' ||
+    params.row.resolution === 'review_later'
+      ? params.row.resolution
+      : 'pending';
+
+  return {
+    ...params.row,
+    classification: 'MODIFIED_RECORD',
+    resolution: params.updatePolicy === 'require_approval' ? preservedDecision : 'accept_incoming',
+    collidingRowNumbers: undefined,
+    duplicateDropped: undefined,
+    existingData: params.live.businessData,
+    existingRecordId: params.live.id,
+    existingEntityId: params.live.entityId,
+    existingShopId: params.live.shopId,
+    existingContentHash: params.live.contentHash,
+    incomingContentHash: diffRes.effectiveMergedHash,
+    expectedVersion: params.live.version,
+    changedFields: diffRes.diffs,
+    blankPreservedFields: mergeRes.blankPreservedFields,
+  };
+}
+
+function recalculateBatchCountersFromStaging(
+  batch: ImportBatchRecord,
+  allStaging: ImportStagingRecord[]
+): ImportBatchRecord {
+  let newRows = 0;
+  let unchangedRows = 0;
+  let modifiedRows = 0;
+  let duplicateRows = 0;
+  let invalidRows = 0;
+  let reviewRequiredRows = 0;
+  let conflictCount = 0;
+
+  for (const r of allStaging) {
+    if (r.classification === 'NEW_RECORD') newRows++;
+    else if (r.classification === 'UNCHANGED_RECORD') unchangedRows++;
+    else if (r.classification === 'MODIFIED_RECORD') {
+      modifiedRows++;
+      if (r.resolution === 'pending' || r.resolution === 'review_later') {
+        reviewRequiredRows++;
+      }
+    } else if (r.classification === 'DUPLICATE_IN_UPLOAD') {
+      duplicateRows++;
+      if (!r.duplicateDropped) reviewRequiredRows++;
+    } else if (r.classification === 'INVALID_RECORD') {
+      invalidRows++;
+    } else if (r.classification === 'CONFLICT_STALE') {
+      conflictCount++;
+      reviewRequiredRows++;
+    }
+  }
+
+  return {
+    ...batch,
+    newRows,
+    unchangedRows,
+    modifiedRows,
+    duplicateRows,
+    invalidRows,
+    reviewRequiredRows,
+    conflictCount,
+  };
+}
+
+function getDuplicateGroupSiblings(
+  allStaging: ImportStagingRecord[],
+  target: ImportStagingRecord
+): ImportStagingRecord[] {
+  if (target.duplicateGroupKey) {
+    return allStaging
+      .filter((r) => r.duplicateGroupKey === target.duplicateGroupKey)
+      .sort((a, b) => a.rowNumber - b.rowNumber);
+  }
+  return allStaging
+    .filter((r) => r.classification === 'DUPLICATE_IN_UPLOAD' && r.businessKey === target.businessKey)
+    .sort((a, b) => a.rowNumber - b.rowNumber);
+}
+
+/**
+ * User clicks "Keep This & Add" on one copy inside a duplicate group:
+ * promotes the selected copy against live DB (`NEW_RECORD` / `UNCHANGED` / `MODIFIED`)
+ * and marks all extra sibling copies as skipped (`duplicateDropped: true`).
+ */
+export async function keepSingleDuplicateCopy(params: {
+  batchId: string;
+  keepStagingId: string;
+}): Promise<ImportBatchRecord | null> {
+  const batch = await db.importBatches.get(params.batchId);
+  if (!batch) return null;
+
+  const allStaging = await db.importStagingRecords.where('batchId').equals(params.batchId).toArray();
+  const target = allStaging.find((r) => r.id === params.keepStagingId);
+  if (!target) return batch;
+
+  const groupRows = getDuplicateGroupSiblings(allStaging, target);
+  const cfg = getRegisterImportConfig(batch.registerType);
+  const live = await db.registerRecords
+    .where('[registerType+businessKey]')
+    .equals([batch.registerType, target.businessKey])
+    .first();
+
+  const droppedNumbers = groupRows.filter((r) => r.id !== target.id).map((r) => r.rowNumber);
+  const promotedBase = classifyRowAgainstExistingRecord({
+    row: target,
+    live,
+    updatePolicy: cfg.updatePolicy,
+  });
+  const promoted: ImportStagingRecord = {
+    ...promotedBase,
+    warnings: promotedBase.warnings
+      .filter((w) => !w.startsWith('Kept single copy') && !w.startsWith('Duplicate copy deleted'))
+      .concat(
+        droppedNumbers.length > 0
+          ? `Kept single copy — deleted duplicate Row #${droppedNumbers.join(', #')} from sync.`
+          : []
+      ),
+  };
+
+  const updates: ImportStagingRecord[] = [promoted];
+  for (const sib of groupRows) {
+    if (sib.id === target.id) continue;
+    updates.push({
+      ...sib,
+      classification: 'DUPLICATE_IN_UPLOAD',
+      resolution: 'blocked_duplicate',
+      duplicateDropped: true,
+      collidingRowNumbers: [target.rowNumber],
+      warnings: sib.warnings
+        .filter((w) => !w.startsWith('Kept single copy') && !w.startsWith('Duplicate copy deleted'))
+        .concat(`Duplicate copy deleted — keeping Row #${target.rowNumber}.`),
+    });
+  }
+
+  const updateMap = new Map(updates.map((u) => [u.id, u]));
+  const mergedStaging = allStaging.map((r) => updateMap.get(r.id) || r);
+  const nextBatch = recalculateBatchCountersFromStaging(batch, mergedStaging);
+
+  await db.transaction('rw', [db.importBatches, db.importStagingRecords], async () => {
+    await db.importStagingRecords.bulkPut(updates);
+    await db.importBatches.put(nextBatch);
+  });
+
+  return nextBatch;
+}
+
+/**
+ * User clicks "Delete Copy" on a duplicate row: discards that copy from the import
+ * and, if only 1 sibling copy remains, automatically promotes that sole remaining copy.
+ */
+export async function deleteDuplicateStagingCopy(params: {
+  batchId: string;
+  dropStagingId: string;
+}): Promise<ImportBatchRecord | null> {
+  const batch = await db.importBatches.get(params.batchId);
+  if (!batch) return null;
+
+  const allStaging = await db.importStagingRecords.where('batchId').equals(params.batchId).toArray();
+  const target = allStaging.find((r) => r.id === params.dropStagingId);
+  if (!target) return batch;
+
+  const groupRows = getDuplicateGroupSiblings(allStaging, target);
+  const remainingActive = groupRows.filter((r) => r.id !== target.id && !r.duplicateDropped);
+
+  if (remainingActive.length === 1) {
+    return keepSingleDuplicateCopy({
+      batchId: params.batchId,
+      keepStagingId: remainingActive[0].id,
+    });
+  }
+
+  const remainingNums = remainingActive.map((r) => r.rowNumber);
+  const updates: ImportStagingRecord[] = [
+    {
+      ...target,
+      classification: 'DUPLICATE_IN_UPLOAD',
+      resolution: 'blocked_duplicate',
+      duplicateDropped: true,
+      collidingRowNumbers: remainingNums,
+      warnings: target.warnings
+        .filter((w) => !w.startsWith('Duplicate copy deleted'))
+        .concat('Duplicate copy deleted from sync.'),
+    },
+    ...remainingActive.map((r) => ({
+      ...r,
+      collidingRowNumbers: remainingNums,
+    })),
+  ];
+
+  const updateMap = new Map(updates.map((u) => [u.id, u]));
+  const mergedStaging = allStaging.map((r) => updateMap.get(r.id) || r);
+  const nextBatch = recalculateBatchCountersFromStaging(batch, mergedStaging);
+
+  await db.transaction('rw', [db.importBatches, db.importStagingRecords], async () => {
+    await db.importStagingRecords.bulkPut(updates);
+    await db.importBatches.put(nextBatch);
+  });
+
+  return nextBatch;
+}
+
+/**
+ * Restores a resolved duplicate group back to unresolved review state ("Undo Delete").
+ */
+export async function restoreDuplicateGroupToReview(params: {
+  batchId: string;
+  duplicateGroupKey: string;
+}): Promise<ImportBatchRecord | null> {
+  const batch = await db.importBatches.get(params.batchId);
+  if (!batch || !params.duplicateGroupKey) return null;
+
+  const allStaging = await db.importStagingRecords.where('batchId').equals(params.batchId).toArray();
+  const groupRows = allStaging
+    .filter((r) => r.duplicateGroupKey === params.duplicateGroupKey)
+    .sort((a, b) => a.rowNumber - b.rowNumber);
+  if (groupRows.length < 2) return batch;
+
+  const allNums = groupRows.map((r) => r.rowNumber);
+  const updates: ImportStagingRecord[] = groupRows.map((r) => ({
+    ...r,
+    classification: 'DUPLICATE_IN_UPLOAD',
+    resolution: 'blocked_duplicate',
+    duplicateDropped: false,
+    collidingRowNumbers: allNums,
+    existingData: undefined,
+    existingRecordId: undefined,
+    existingEntityId: undefined,
+    existingShopId: undefined,
+    existingContentHash: undefined,
+    expectedVersion: undefined,
+    changedFields: [],
+    warnings: r.warnings.filter(
+      (w) => !w.startsWith('Kept single copy') && !w.startsWith('Duplicate copy deleted')
+    ),
+  }));
+
+  const updateMap = new Map(updates.map((u) => [u.id, u]));
+  const mergedStaging = allStaging.map((r) => updateMap.get(r.id) || r);
+  const nextBatch = recalculateBatchCountersFromStaging(batch, mergedStaging);
+
+  await db.transaction('rw', [db.importBatches, db.importStagingRecords], async () => {
+    await db.importStagingRecords.bulkPut(updates);
+    await db.importBatches.put(nextBatch);
+  });
+
+  return nextBatch;
+}
+
+/**
+ * Bulk action for exact duplicate groups (same Name, Address & all details):
+ * keeps the first row of each group and deletes all extra duplicate copies.
+ */
+export async function bulkKeepFirstOfAllExactDuplicates(
+  batchId: string
+): Promise<ImportBatchRecord | null> {
+  const batch = await db.importBatches.get(batchId);
+  if (!batch) return null;
+
+  const allStaging = await db.importStagingRecords.where('batchId').equals(batchId).toArray();
+  const groups = new Map<string, ImportStagingRecord[]>();
+  for (const r of allStaging) {
+    if (
+      r.classification === 'DUPLICATE_IN_UPLOAD' &&
+      !r.duplicateDropped &&
+      r.duplicateGroupKey &&
+      !r.duplicateGroupKey.startsWith('explicit:')
+    ) {
+      const list = groups.get(r.duplicateGroupKey) || [];
+      list.push(r);
+      groups.set(r.duplicateGroupKey, list);
+    }
+  }
+  if (groups.size === 0) return batch;
+
+  const cfg = getRegisterImportConfig(batch.registerType);
+  const liveRegs = await db.registerRecords.where('registerType').equals(batch.registerType).toArray();
+  const liveByKey = new Map(liveRegs.map((r) => [r.businessKey, r]));
+
+  const updates: ImportStagingRecord[] = [];
+  for (const list of groups.values()) {
+    list.sort((a, b) => a.rowNumber - b.rowNumber);
+    const keep = list[0];
+    const extras = list.slice(1);
+    const promoted = classifyRowAgainstExistingRecord({
+      row: keep,
+      live: liveByKey.get(keep.businessKey),
+      updatePolicy: cfg.updatePolicy,
+    });
+    updates.push({
+      ...promoted,
+      warnings: promoted.warnings
+        .filter((w) => !w.startsWith('Kept single copy'))
+        .concat(
+          extras.length > 0
+            ? `Kept single copy — deleted duplicate Row #${extras.map((e) => e.rowNumber).join(', #')} from sync.`
+            : []
+        ),
+    });
+    for (const sib of extras) {
+      updates.push({
+        ...sib,
+        classification: 'DUPLICATE_IN_UPLOAD',
+        resolution: 'blocked_duplicate',
+        duplicateDropped: true,
+        collidingRowNumbers: [keep.rowNumber],
+        warnings: sib.warnings
+          .filter((w) => !w.startsWith('Duplicate copy deleted'))
+          .concat(`Duplicate copy deleted — keeping Row #${keep.rowNumber}.`),
+      });
+    }
+  }
+
+  const updateMap = new Map(updates.map((u) => [u.id, u]));
+  const mergedStaging = allStaging.map((r) => updateMap.get(r.id) || r);
+  const nextBatch = recalculateBatchCountersFromStaging(batch, mergedStaging);
+
+  await db.transaction('rw', [db.importBatches, db.importStagingRecords], async () => {
+    await db.importStagingRecords.bulkPut(updates);
+    await db.importBatches.put(nextBatch);
   });
 
   return nextBatch;

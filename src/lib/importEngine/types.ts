@@ -243,6 +243,8 @@ export interface ImportStagingRecord {
   registerType: RegisterType;
   rowNumber: number;
   collidingRowNumbers?: number[];
+  duplicateGroupKey?: string;
+  duplicateDropped?: boolean;
   businessKey: string;
   keyTier: BusinessKeyTier;
   classification: RecordClassification;

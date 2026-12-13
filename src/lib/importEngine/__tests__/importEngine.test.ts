@@ -8,9 +8,13 @@ import { db, FsoAssistantDB } from '@/lib/db';
 import { OFFICIAL_REGISTER_HEADERS } from '@/lib/excelEngine';
 import {
   analyzeExcelImportUpload,
+  bulkKeepFirstOfAllExactDuplicates,
   bulkSetModifiedResolution,
+  deleteDuplicateStagingCopy,
+  keepSingleDuplicateCopy,
   queryBatchStagingPage,
   relinkStagingRowToCandidate,
+  restoreDuplicateGroupToReview,
   revalidateStaleConflictsForBatch,
   setStagingRowResolution,
 } from '@/lib/importEngine/analyzer';
@@ -834,5 +838,150 @@ describe('Universal Smart Excel Import Engine', () => {
     expect(aAfter.previousBatch).toBeUndefined();
     expect(aAfter.batch.newRows).toBe(4);
     expect(aAfter.batch.unchangedRows).toBe(0);
+  });
+
+  it('Scenario 13: checks every column (Name, Address, Dates, Remarks) before flagging Excel duplicates', async () => {
+    // 1. Two rows sharing same copied FSSAI + same first 3 words + same inspection date,
+    //    but DIFFERENT full Name, Address & Remarks -> MUST NOT be falsely blocked as duplicates
+    const rowUnit1 = [
+      '10',
+      'P.P.Patil',
+      '08.09.2026',
+      'M/S BRIJWASI DAIRY FARM UNIT ONE\nShop 1, Dadar East, Ward-F/N',
+      '11518003000137',
+      '10.09.2026',
+      '', '', '', '', '', '', '', '', '', '', 'Notice A Issued', '',
+    ];
+    const rowUnit2 = [
+      '11',
+      'P.P.Patil',
+      '08.09.2026',
+      'M/S BRIJWASI DAIRY FARM UNIT TWO\nShop 99, Matunga West, Ward-G/N',
+      '11518003000137',
+      '11.09.2026',
+      '', '', '', '', '', '', '', '', '', '', 'Notice B Issued', '',
+    ];
+    // 2. Two exact duplicate rows matching EVERY column (Name, Address, FSSAI, Date, Details) with different Sr. No
+    const rowExactDup1 = [
+      '305',
+      'H.A.Yeole',
+      '03.12.2026',
+      'aditi veg restaurant\nParel House, Ward-F/S',
+      '11517003000191',
+      '05.12.2026',
+      '', '', '', '', '', '', '', '', '', '', 'Clean check', '',
+    ];
+    const rowExactDup2 = [
+      '307',
+      'H.A.Yeole',
+      '03.12.2026',
+      'aditi veg restaurant\nParel House, Ward-F/S',
+      '11517003000191',
+      '05.12.2026',
+      '', '', '', '', '', '', '', '', '', '', 'Clean check', '',
+    ];
+
+    const buf = await buildXlsxBuffer([...OFFICIAL_REGISTER_HEADERS], [
+      rowUnit1,
+      rowUnit2,
+      rowExactDup1,
+      rowExactDup2,
+    ]);
+    const a1 = await analyzeExcelImportUpload({ fileName: 'full_col_dup.xlsx', buffer: buf });
+    expect(a1.batch.newRows).toBe(2);
+    expect(a1.batch.duplicateRows).toBe(2);
+
+    const dupItems = (await queryBatchStagingPage({ batchId: a1.batch.id, category: 'DUPLICATE_IN_UPLOAD' })).items;
+    expect(dupItems).toHaveLength(2);
+    expect(dupItems.every((d) => d.displayTitle.includes('aditi veg restaurant'))).toBe(true);
+
+    const exec = await executeImportBatch({ batchId: a1.batch.id, saveCleanExcelToVault: false });
+    expect(exec.insertedRecords).toBe(2);
+    expect(exec.duplicateBlocked).toBe(2);
+    expect(await db.shops.count()).toBe(2);
+
+    // Re-uploading exact same file skips both disambiguated units cleanly (0 New, 2 Unchanged)
+    const a2 = await analyzeExcelImportUpload({ fileName: 'full_col_dup_reupload.xlsx', buffer: buf });
+    expect(a2.batch.newRows).toBe(0);
+    expect(a2.batch.unchangedRows).toBe(2);
+    expect(a2.batch.modifiedRows).toBe(0);
+    expect(a2.batch.duplicateRows).toBe(2);
+  });
+
+  it('Scenario 14: lets officer delete extra duplicate copy (auto-promoting single record), undo, or keep single copy before commit', async () => {
+    const dupRowA = [
+      '305',
+      'H.A.Yeole',
+      '03.12.2026',
+      'aditi veg restaurant\nParel House, Ward-F/S',
+      '11517003000191',
+      '05.12.2026',
+      '', '', '', '', '', '', '', '', '', '', 'Clean check', '',
+    ];
+    const dupRowB = [
+      '307',
+      'H.A.Yeole',
+      '03.12.2026',
+      'aditi veg restaurant\nParel House, Ward-F/S',
+      '11517003000191',
+      '05.12.2026',
+      '', '', '', '', '', '', '', '', '', '', 'Clean check', '',
+    ];
+    const uniqueRow = makeStandardRow(0);
+
+    const buf = await buildXlsxBuffer([...OFFICIAL_REGISTER_HEADERS], [
+      uniqueRow,
+      dupRowA,
+      dupRowB,
+    ]);
+    const a1 = await analyzeExcelImportUpload({ fileName: 'resolve_dup.xlsx', buffer: buf });
+    expect(a1.batch.newRows).toBe(1);
+    expect(a1.batch.duplicateRows).toBe(2);
+    expect(a1.batch.reviewRequiredRows).toBe(2);
+
+    const dupItems = (await queryBatchStagingPage({ batchId: a1.batch.id, category: 'DUPLICATE_IN_UPLOAD' })).items;
+    expect(dupItems).toHaveLength(2);
+    const groupKey = dupItems[0].duplicateGroupKey!;
+
+    // 1. Delete second duplicate copy -> first copy promotes automatically to NEW_RECORD
+    const afterDelete = await deleteDuplicateStagingCopy({
+      batchId: a1.batch.id,
+      dropStagingId: dupItems[1].id,
+    });
+    expect(afterDelete?.newRows).toBe(2);
+    expect(afterDelete?.duplicateRows).toBe(1);
+    expect(afterDelete?.reviewRequiredRows).toBe(0);
+
+    // 2. Undo restores both copies cleanly to DUPLICATE_IN_UPLOAD review state
+    const afterUndo = await restoreDuplicateGroupToReview({
+      batchId: a1.batch.id,
+      duplicateGroupKey: groupKey,
+    });
+    expect(afterUndo?.newRows).toBe(1);
+    expect(afterUndo?.duplicateRows).toBe(2);
+    expect(afterUndo?.reviewRequiredRows).toBe(2);
+
+    // 3. Bulk Keep 1st Copy (also covers keepSingleDuplicateCopy) and execute cleanly
+    const afterBulk = await bulkKeepFirstOfAllExactDuplicates(a1.batch.id);
+    expect(afterBulk?.newRows).toBe(2);
+    expect(afterBulk?.duplicateRows).toBe(1);
+    expect(afterBulk?.reviewRequiredRows).toBe(0);
+
+    const exec = await executeImportBatch({ batchId: a1.batch.id, saveCleanExcelToVault: false });
+    expect(exec.insertedRecords).toBe(2);
+    expect(exec.duplicateBlocked).toBe(1);
+    expect(await db.registerRecords.count()).toBe(2);
+
+    // 4. Re-upload -> keepSingleDuplicateCopy promotes remaining copy cleanly to UNCHANGED_RECORD (0 new inserts)
+    const a2 = await analyzeExcelImportUpload({ fileName: 'resolve_dup_again.xlsx', buffer: buf });
+    const dup2 = (await queryBatchStagingPage({ batchId: a2.batch.id, category: 'DUPLICATE_IN_UPLOAD' })).items;
+    const keptExisting = await keepSingleDuplicateCopy({
+      batchId: a2.batch.id,
+      keepStagingId: dup2[0].id,
+    });
+    expect(keptExisting?.newRows).toBe(0);
+    expect(keptExisting?.unchangedRows).toBe(2);
+    expect(keptExisting?.duplicateRows).toBe(1);
+    expect(keptExisting?.reviewRequiredRows).toBe(0);
   });
 });

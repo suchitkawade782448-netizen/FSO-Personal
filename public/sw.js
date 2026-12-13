@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fso-assistant-v8';
+const CACHE_NAME = 'fso-assistant-v9';
 
 const PRECACHE_URLS = [
   '/',

@@ -16,13 +16,20 @@ import {
   Link2,
   RefreshCw,
   Search,
+  Trash2,
+  Undo2,
   UserCheck,
   X,
 } from 'lucide-react';
+import { db } from '@/lib/db';
 import {
+  bulkKeepFirstOfAllExactDuplicates,
   bulkSetModifiedResolution,
+  deleteDuplicateStagingCopy,
+  keepSingleDuplicateCopy,
   queryBatchStagingPage,
   relinkStagingRowToCandidate,
+  restoreDuplicateGroupToReview,
   setStagingRowResolution,
 } from '@/lib/importEngine/analyzer';
 import type {
@@ -144,9 +151,33 @@ export default function ImportAnalysisDashboard({
       page,
       batch.modifiedRows,
       batch.newRows,
+      batch.unchangedRows,
+      batch.duplicateRows,
+      batch.reviewRequiredRows,
       batch.conflictCount,
     ]
   );
+
+  const unresolvedDupStats = useLiveQuery(async () => {
+    const dupRows = await db.importStagingRecords
+      .where('[batchId+classification]')
+      .equals([batch.id, 'DUPLICATE_IN_UPLOAD'])
+      .toArray();
+    let unresolvedCount = 0;
+    const exactGroups = new Set<string>();
+    for (const d of dupRows) {
+      if (!d.duplicateDropped) {
+        unresolvedCount++;
+        if (d.duplicateGroupKey && !d.duplicateGroupKey.startsWith('explicit:')) {
+          exactGroups.add(d.duplicateGroupKey);
+        }
+      }
+    }
+    return { unresolvedCount, exactGroupCount: exactGroups.size };
+  }, [batch.id, batch.duplicateRows, batch.reviewRequiredRows]) ?? {
+    unresolvedCount: batch.duplicateRows,
+    exactGroupCount: 0,
+  };
 
   const loadingPage = pageData === undefined;
   const pageRows = pageData?.items || [];
@@ -176,6 +207,27 @@ export default function ImportAnalysisDashboard({
 
   async function handleRelinkDateDrift(stagingId: string) {
     await relinkStagingRowToCandidate(batch.id, stagingId);
+    onBatchMutated();
+  }
+
+  async function handleKeepDuplicateCopy(stagingId: string) {
+    await keepSingleDuplicateCopy({ batchId: batch.id, keepStagingId: stagingId });
+    onBatchMutated();
+  }
+
+  async function handleDeleteDuplicateCopy(stagingId: string) {
+    await deleteDuplicateStagingCopy({ batchId: batch.id, dropStagingId: stagingId });
+    onBatchMutated();
+  }
+
+  async function handleRestoreDuplicateGroup(duplicateGroupKey?: string) {
+    if (!duplicateGroupKey) return;
+    await restoreDuplicateGroupToReview({ batchId: batch.id, duplicateGroupKey });
+    onBatchMutated();
+  }
+
+  async function handleBulkKeepFirstExactDuplicates() {
+    await bulkKeepFirstOfAllExactDuplicates(batch.id);
     onBatchMutated();
   }
 
@@ -223,10 +275,15 @@ export default function ImportAnalysisDashboard({
     {
       id: 'DUPLICATE_IN_UPLOAD',
       label: 'Repeated in Excel',
-      sublabel: 'Dup in file',
+      sublabel:
+        unresolvedDupStats.unresolvedCount > 0
+          ? `${unresolvedDupStats.unresolvedCount} choose`
+          : batch.duplicateRows > 0
+            ? 'Skipped'
+            : 'Dup in file',
       count: batch.duplicateRows,
       accentCls:
-        batch.duplicateRows > 0
+        unresolvedDupStats.unresolvedCount > 0
           ? 'bg-danger-bg/80 border-danger-border text-danger-ink'
           : 'bg-surface-muted border-line-subtle text-ink-muted',
     },
@@ -596,6 +653,25 @@ export default function ImportAnalysisDashboard({
           </div>
         )}
 
+        {/* Row 3b: Contextual Bulk Duplicate Cleanup */}
+        {unresolvedDupStats.unresolvedCount > 0 &&
+          (activeTab === 'DUPLICATE_IN_UPLOAD' || activeTab === 'all') && (
+            <div className="p-2 rounded-xl bg-danger-bg/70 border border-danger-border flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+              <span className="font-semibold text-danger-ink">
+                {unresolvedDupStats.unresolvedCount} duplicate copy row(s) flagged — delete extra copy or keep 1 row to add cleanly:
+              </span>
+              {unresolvedDupStats.exactGroupCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleBulkKeepFirstExactDuplicates()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-success-bg border border-success-border text-success-ink font-semibold cursor-pointer shrink-0"
+                >
+                  <Check className="w-3 h-3" /> Keep 1st Copy &amp; Delete Extra ({unresolvedDupStats.exactGroupCount})
+                </button>
+              )}
+            </div>
+          )}
+
         {/* Row 4: Search + Inline Page Switcher */}
         <div className="flex items-center gap-1.5">
           <div className="relative flex-1 min-w-0">
@@ -694,10 +770,15 @@ export default function ImportAnalysisDashboard({
                         cls: 'bg-warning-bg text-warning-ink border-warning-border',
                       }
                     : rec.classification === 'DUPLICATE_IN_UPLOAD'
-                      ? {
-                          label: 'Repeated in Excel',
-                          cls: 'bg-danger-bg text-danger-ink border-danger-border',
-                        }
+                      ? rec.duplicateDropped
+                        ? {
+                            label: 'Copy Deleted',
+                            cls: 'bg-surface-muted text-ink-muted border-line-subtle line-through',
+                          }
+                        : {
+                            label: 'Repeated in Excel',
+                            cls: 'bg-danger-bg text-danger-ink border-danger-border',
+                          }
                       : {
                           label: 'Invalid',
                           cls: 'bg-danger-bg text-danger-ink border-danger-border',
@@ -733,9 +814,50 @@ export default function ImportAnalysisDashboard({
                   </span>
                 </div>
 
-                {rec.classification === 'DUPLICATE_IN_UPLOAD' && rec.collidingRowNumbers && (
-                  <div className="text-[11px] text-danger-ink bg-danger-bg/60 rounded-lg px-2 py-1">
-                    Repeated inside this Excel file — rows #{rec.collidingRowNumbers.join(', #')} refer to the same establishment &amp; inspection date. Blocked so the same inspection is never inserted twice.
+                {rec.classification === 'DUPLICATE_IN_UPLOAD' && (
+                  <div className="space-y-1.5">
+                    {rec.duplicateDropped ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-surface-muted border border-line-subtle rounded-lg px-2.5 py-1.5 text-ink-secondary">
+                        <span>
+                          <strong>Duplicate copy deleted</strong> — keeping Row #{rec.collidingRowNumbers?.[0] || '?'} instead.
+                        </span>
+                        {rec.duplicateGroupKey && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRestoreDuplicateGroup(rec.duplicateGroupKey)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-line bg-surface text-ink font-semibold cursor-pointer"
+                          >
+                            <Undo2 className="w-3 h-3" /> Undo
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <>
+                        {rec.collidingRowNumbers && (
+                          <div className="text-[11px] text-danger-ink bg-danger-bg/60 rounded-lg px-2 py-1">
+                            {rec.keyTier === 'explicit_ref'
+                              ? `Duplicate Reference ID inside this Excel file — rows #${rec.collidingRowNumbers.join(', #')} share the exact same ID.`
+                              : `Exact duplicate across all columns (Shop Name, Address, FSSAI, Inspection Date & Details) — rows #${rec.collidingRowNumbers.join(', #')} match identically.`}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleKeepDuplicateCopy(rec.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-success-bg border border-success-border text-success-ink hover:opacity-90 cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" /> Keep This Copy &amp; Add Single
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteDuplicateCopy(rec.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-surface border border-danger-border text-danger-ink hover:bg-danger-bg cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" /> Delete This Duplicate Copy
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
 

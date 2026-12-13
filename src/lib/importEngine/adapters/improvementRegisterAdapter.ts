@@ -119,25 +119,20 @@ export function resolveOrCreateShopForImport(params: {
     shop = shopById.get(params.preferredShopId);
   }
   if (!shop && cleanLic) {
-    const targetAnchor = computeShopAnchor(canonical.shopName, cleanLic, canonical.wardArea || canonical.address);
-    const byAnchor = targetAnchor ? shopByLic.get(targetAnchor) : undefined;
-    if (byAnchor) {
-      shop = byAnchor;
+    const tKey = normalizeShopNameKey(canonical.shopName);
+    const isSyntheticTarget = !tKey || tKey.startsWith('fssai ');
+    const exactLicNameKey = !isSyntheticTarget ? `${cleanLic}::${tKey}` : '';
+    const byExact = exactLicNameKey ? shopByLic.get(exactLicNameKey) : undefined;
+    if (byExact) {
+      shop = byExact;
     } else {
-      const licCandidate = shopByLic.get(cleanLic);
-      if (licCandidate) {
-        const tKey = normalizeShopNameKey(canonical.shopName);
-        const cKey = normalizeShopNameKey(licCandidate.shopName);
-        const tSlug = tKey.split(' ').filter(Boolean).slice(0, 3).join('-');
-        const cSlug = cKey.split(' ').filter(Boolean).slice(0, 3).join('-');
-        const distinctNamedShops =
-          tKey.length >= 2 &&
-          cKey.length >= 2 &&
-          !tKey.startsWith('fssai ') &&
-          !cKey.startsWith('fssai ') &&
-          tSlug !== cSlug;
-        if (!distinctNamedShops) {
-          shop = licCandidate;
+      const targetAnchor = computeShopAnchor(canonical.shopName, cleanLic, canonical.wardArea || canonical.address);
+      const anchorOrLicCandidate = (targetAnchor ? shopByLic.get(targetAnchor) : undefined) || shopByLic.get(cleanLic);
+      if (anchorOrLicCandidate) {
+        const cKey = normalizeShopNameKey(anchorOrLicCandidate.shopName);
+        const isSyntheticCand = !cKey || cKey.startsWith('fssai ');
+        if (isSyntheticTarget || isSyntheticCand || tKey === cKey) {
+          shop = anchorOrLicCandidate;
         }
       }
     }
@@ -188,8 +183,12 @@ export function resolveOrCreateShopForImport(params: {
       updatedAt: now,
     };
     shopById.set(fresh.id, fresh);
+    const freshKey = normalizeShopNameKey(fresh.shopName);
+    if (cleanLic && freshKey && !freshKey.startsWith('fssai ')) {
+      shopByLic.set(`${cleanLic}::${freshKey}`, fresh);
+    }
     const freshAnchor = computeShopAnchor(fresh.shopName, cleanLic, fresh.wardArea || fresh.address);
-    if (freshAnchor) shopByLic.set(freshAnchor, fresh);
+    if (freshAnchor && !shopByLic.has(freshAnchor)) shopByLic.set(freshAnchor, fresh);
     if (cleanLic && !shopByLic.has(cleanLic)) shopByLic.set(cleanLic, fresh);
     shopsList.push(fresh);
     return { shop: fresh, created: true, updated: false };
@@ -212,8 +211,12 @@ export function resolveOrCreateShopForImport(params: {
   };
 
   shopById.set(nextShop.id, nextShop);
+  const nextKey = normalizeShopNameKey(nextShop.shopName);
+  if (cleanLic && nextKey && !nextKey.startsWith('fssai ')) {
+    shopByLic.set(`${cleanLic}::${nextKey}`, nextShop);
+  }
   const nextAnchor = computeShopAnchor(nextShop.shopName, cleanLic, nextShop.wardArea || nextShop.address);
-  if (nextAnchor) shopByLic.set(nextAnchor, nextShop);
+  if (nextAnchor && !shopByLic.has(nextAnchor)) shopByLic.set(nextAnchor, nextShop);
   if (cleanLic && !shopByLic.has(cleanLic)) shopByLic.set(cleanLic, nextShop);
   const idx = shopsList.findIndex((x) => x.id === nextShop.id);
   if (idx >= 0) shopsList[idx] = nextShop;

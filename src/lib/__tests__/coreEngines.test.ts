@@ -1028,5 +1028,23 @@ describe('registerParser & officer tagging workflow', () => {
     expect(ok).toEqual({ valid: true, userId: 'fso' });
     const tampered = await verifySessionToken(`${token.slice(0, -2)}xx`);
     expect(tampered.valid).toBe(false);
+
+    // Changing FSO_ACCESS_PASSWORD must invalidate active tokens even if AUTH_SECRET stays constant
+    const prevAuthSecret = process.env.AUTH_SECRET;
+    const prevAccessPass = process.env.FSO_ACCESS_PASSWORD;
+    try {
+      process.env.AUTH_SECRET = 'fixed-secret-xyz';
+      process.env.FSO_ACCESS_PASSWORD = 'old-password-1';
+      const oldSession = await createSessionToken('fso');
+      expect((await verifySessionToken(oldSession)).valid).toBe(true);
+
+      process.env.FSO_ACCESS_PASSWORD = 'new-password-2';
+      expect((await verifySessionToken(oldSession)).valid).toBe(false);
+    } finally {
+      if (prevAuthSecret === undefined) delete process.env.AUTH_SECRET;
+      else process.env.AUTH_SECRET = prevAuthSecret;
+      if (prevAccessPass === undefined) delete process.env.FSO_ACCESS_PASSWORD;
+      else process.env.FSO_ACCESS_PASSWORD = prevAccessPass;
+    }
   });
 });

@@ -87,6 +87,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [alertsModalOpen, setAlertsModalOpen] = useState(false);
   const [newPinInput, setNewPinInput] = useState('');
+  const lastAuthCheckRef = useRef(0);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [hasPinConfigured, setHasPinConfigured] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -145,6 +146,48 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
       });
     }
   }, []);
+
+  // Re-verify live server session on open/wake so password changes immediately sign out all PWAs & tabs
+  useEffect(() => {
+    if (pathname === '/login') return;
+    let cancelled = false;
+
+    const verifyLiveSession = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const now = Date.now();
+      if (now - lastAuthCheckRef.current < 15000) return;
+      lastAuthCheckRef.current = now;
+      try {
+        const res = await fetch('/api/auth/login', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json()) as { authEnabled?: boolean; authenticated?: boolean };
+        if (cancelled || !data.authEnabled || data.authenticated) return;
+
+        sessionStorage.removeItem('fso_pin_unlocked');
+        if (typeof caches !== 'undefined') {
+          const keys = await caches.keys().catch(() => [] as string[]);
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        window.location.replace('/login');
+      } catch {
+        // Ignore transient offline errors
+      }
+    };
+
+    void verifyLiveSession();
+    const onWake = () => {
+      if (document.visibilityState === 'visible') {
+        void verifyLiveSession();
+      }
+    };
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('focus', onWake);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('focus', onWake);
+    };
+  }, [pathname]);
 
   useEffect(() => {
     queueMicrotask(() => {

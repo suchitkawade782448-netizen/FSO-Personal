@@ -8,9 +8,13 @@ const DEV_RUNTIME_SECRET =
 
 function getSigningSecret(): string {
   const explicit = (process.env.AUTH_SECRET || '').trim();
-  if (explicit) return explicit;
   const passwordSecret = (process.env.FSO_ACCESS_PASSWORD || '').trim();
-  if (passwordSecret) return `fso-pwd:${passwordSecret}`;
+  const expectedLoginId = getExpectedLoginId();
+  if (explicit && passwordSecret) {
+    return `${explicit}::${expectedLoginId}::${passwordSecret}`;
+  }
+  if (explicit) return `${explicit}::${expectedLoginId}`;
+  if (passwordSecret) return `fso-pwd:${expectedLoginId}:${passwordSecret}`;
   if (process.env.NODE_ENV === 'production') {
     throw new Error('AUTH_SECRET or FSO_ACCESS_PASSWORD must be configured in production.');
   }
