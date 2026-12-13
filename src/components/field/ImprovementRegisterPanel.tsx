@@ -13,14 +13,12 @@ import {
   Search,
   Tag,
   Upload,
-  UserCheck,
 } from 'lucide-react';
 import AssigneeSelect from '@/components/field/AssigneeSelect';
 import CombinedReportPreviewModal from '@/components/field/CombinedReportPreviewModal';
 import FilePreviewModal from '@/components/field/FilePreviewModal';
 import RegisterRowEditorModal from '@/components/field/RegisterRowEditorModal';
 import { formatDisplayDate, todayISO } from '@/lib/db';
-import { exportCombinedRegisterWorkbook } from '@/lib/excelEngine';
 import type { RegisterStage } from '@/lib/registerParser';
 import {
   collectKnownOfficerNames,
@@ -92,7 +90,6 @@ export default function ImprovementRegisterPanel({
   const [stageFilter, setStageFilter] = useState<StageFilter>('all_pending');
   const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [exporting, setExporting] = useState<'my' | 'all' | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [customOfficerDraft, setCustomOfficerDraft] = useState('');
   const [editingMyOfficer, setEditingMyOfficer] = useState(false);
@@ -258,65 +255,75 @@ export default function ImprovementRegisterPanel({
     setStatusBanner(`Tagged ${count} selected case(s) to ${activeOfficer}.`);
   }
 
-  async function handleExportCombined(scope: 'my' | 'all') {
-    setExporting(scope);
-    try {
-      const res = await exportCombinedRegisterWorkbook(scope, activeOfficer || undefined);
-      setStatusBanner(
-        `Combined Excel exported (${res.pendingCount} Pending + ${res.completedCount} Completed across Excel, Manual & PDF uploads).`
-      );
-    } finally {
-      setExporting(null);
-    }
-  }
-
   function toggleSelect(id: string) {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
+
+  const myScopeCount = activeOfficer ? enriched.filter((x) => x.belongsToMe).length : enriched.length;
+  const claimedCount = enriched.filter(
+    (x) =>
+      x.isTaggedFromOther &&
+      (!activeKey || normalizeOfficerKey(x.ins.taggedToFsoName) === activeKey)
+  ).length;
+  const pendingTabActive = stageFilter !== 'completed_closed' && stageFilter !== 'all';
 
   return (
     <div className="space-y-3 flex flex-col min-h-0 h-full">
       {/* Header & Combined Actions */}
       <div className="fso-card bg-surface rounded-2xl border border-line-subtle p-3.5 space-y-2.5 shrink-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
+          <div className="min-w-0 space-y-0.5">
             <h2 className="text-sm sm:text-base font-bold text-ink flex items-center gap-2">
               <ClipboardCheck className="w-4 h-4 text-brand shrink-0" />
-              <span>Combined Improvement Register (Excel + Manual + PDF/Word)</span>
+              <span>Zone Improvement Register</span>
             </h2>
-            <p className="text-[11px] text-ink-muted">
-              Manage all FSO cases, claim/tag other officers&apos; complaints to your name, track Completed vs Pending, and export one combined report.
-            </p>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted">
+              <span>
+                My FSO:{' '}
+                <strong className="text-brand-ink">{activeOfficer || 'Not Picked Yet'}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomOfficerDraft(activeOfficer);
+                  setEditingMyOfficer((prev) => !prev);
+                }}
+                className="font-semibold text-brand hover:underline cursor-pointer"
+              >
+                {editingMyOfficer ? 'Close' : activeOfficer ? 'Change' : 'Pick Officer'}
+              </button>
+              <span className="hidden sm:inline">· Excel + Manual + PDF/Word</span>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => setEditorTarget({ mode: 'new' })}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 text-brand" />
-              + Add FBO / Row
+              Add Row
             </button>
             {onTriggerUploadRegister && (
               <button
                 type="button"
                 onClick={onTriggerUploadRegister}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5 text-brand" />
-                Upload Zone Excel
+                Upload Excel
               </button>
             )}
             {registerExcelFiles.length > 0 && (
               <button
                 type="button"
                 onClick={() => setPreviewExcelFile(registerExcelFiles[0])}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer"
                 title={`View/Edit ${registerExcelFiles[0].fileName}`}
               >
                 <ExternalLink className="w-3.5 h-3.5 text-brand" />
-                View / Edit Excel ({registerExcelFiles.length})
+                Edit Excel ({registerExcelFiles.length})
               </button>
             )}
             <button
@@ -336,176 +343,145 @@ export default function ImprovementRegisterPanel({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              View &amp; Download Report (18-Col Format)
-            </button>
-            <button
-              type="button"
-              disabled={exporting !== null || inspections.length === 0}
-              onClick={() => handleExportCombined('my')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover disabled:opacity-50 cursor-pointer"
-              title="Download 4-tab Summary + Pending + Completed workbook"
-            >
-              <Download className="w-3.5 h-3.5" />
-              {exporting === 'my' ? 'Building...' : '4-Tab Summary (.xlsx)'}
+              View &amp; Download Report
             </button>
           </div>
         </div>
 
-        {/* Active Officer Picker Bar */}
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-line-subtle text-xs">
-          <span className="inline-flex items-center gap-1 font-semibold text-ink-secondary">
-            <UserCheck className="w-3.5 h-3.5 text-brand" />
-            My FSO Name:
-          </span>
-
-          {!editingMyOfficer ? (
-            <>
-              <span className="px-2.5 py-1 rounded-lg bg-brand-soft border border-brand-border text-brand-ink font-bold">
-                {activeOfficer || 'Not Picked Yet'}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setCustomOfficerDraft(activeOfficer);
-                  setEditingMyOfficer(true);
-                }}
-                className="text-[11px] font-semibold text-brand hover:underline cursor-pointer"
-              >
-                {activeOfficer ? 'Change Officer' : 'Pick Your FSO Name'}
-              </button>
-            </>
-          ) : (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {detectedOfficers.map((o) => (
-                <button
-                  key={o.name}
-                  type="button"
-                  onClick={() => handleSaveActiveOfficer(o.name)}
-                  className="px-2.5 py-1 rounded-lg bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer text-[11px] font-semibold"
-                >
-                  {o.name} ({o.count})
-                </button>
-              ))}
-              <input
-                type="text"
-                value={customOfficerDraft}
-                onChange={(e) => setCustomOfficerDraft(e.target.value)}
-                placeholder="Type custom FSO name"
-                className="px-2.5 py-1 rounded-lg border border-line bg-surface-muted text-ink text-[11px]"
-              />
-              <button
-                type="button"
-                onClick={() => handleSaveActiveOfficer(customOfficerDraft)}
-                className="px-2.5 py-1 rounded-lg bg-brand text-brand-fg text-[11px] font-semibold cursor-pointer"
-              >
-                Save
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditingMyOfficer(false)}
-                className="px-2 py-1 text-[11px] text-ink-muted cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-
-          {/* Officer Scope Chips */}
-          <div className="flex flex-wrap items-center gap-1 ml-auto">
-            <button
-              type="button"
-              onClick={() => setOfficerFilter('my')}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
-                officerFilter === 'my'
-                  ? 'bg-action-dark text-action-dark-fg border-action-dark'
-                  : 'bg-surface-muted text-ink-secondary border-line-subtle'
-              }`}
-            >
-              My &amp; Tagged ({activeOfficer ? enriched.filter((x) => x.belongsToMe).length : enriched.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setOfficerFilter('tagged_to_me')}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
-                officerFilter === 'tagged_to_me'
-                  ? 'bg-brand text-brand-fg border-brand'
-                  : 'bg-surface-muted text-ink-secondary border-line-subtle'
-              }`}
-            >
-              Claimed from Others (
-              {
-                enriched.filter(
-                  (x) =>
-                    x.isTaggedFromOther &&
-                    (!activeKey || normalizeOfficerKey(x.ins.taggedToFsoName) === activeKey)
-                ).length
-              }
-              )
-            </button>
-            <button
-              type="button"
-              onClick={() => setOfficerFilter('all')}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
-                officerFilter === 'all'
-                  ? 'bg-action-dark text-action-dark-fg border-action-dark'
-                  : 'bg-surface-muted text-ink-secondary border-line-subtle'
-              }`}
-            >
-              All Zone ({enriched.length})
-            </button>
+        {/* Inline Officer Switcher (Only Shown When Clicked) */}
+        {editingMyOfficer && (
+          <div className="flex flex-wrap items-center gap-1.5 p-2.5 rounded-xl bg-surface-muted border border-line-subtle text-xs">
+            <span className="text-[11px] font-semibold text-ink-secondary mr-1">Select your FSO name:</span>
             {detectedOfficers.map((o) => (
               <button
                 key={o.name}
                 type="button"
-                onClick={() => setOfficerFilter(o.name)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
-                  officerFilter === o.name
-                    ? 'bg-brand-soft text-brand-ink border-brand-border'
-                    : 'bg-surface-muted text-ink-muted border-line-subtle'
-                }`}
+                onClick={() => handleSaveActiveOfficer(o.name)}
+                className="px-2.5 py-1 rounded-lg bg-surface border border-line text-ink hover:border-brand cursor-pointer text-[11px] font-semibold"
               >
                 {o.name} ({o.count})
               </button>
             ))}
-          </div>
-        </div>
-
-        {/* 5-Stage Filter Strip & Search */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-          {[
-            { id: 'all_pending' as const, label: `All Pending (${stageCounts.pending})` },
-            { id: 'reply_received_reinspection_due' as const, label: `Reply Recvd → Re-Inspect (${stageCounts.reply_received_reinspection_due})` },
-            { id: 'notice_pending' as const, label: `Notice Pending (${stageCounts.notice_pending})` },
-            { id: 'notice_issued_waiting_reply' as const, label: `Waiting Reply (${stageCounts.notice_issued_waiting_reply})` },
-            { id: 'followup_done_pending_close' as const, label: `Close on FoSCoS (${stageCounts.followup_done_pending_close})` },
-            { id: 'completed_closed' as const, label: `Completed (${stageCounts.completed_closed})` },
-            { id: 'all' as const, label: `All (${stageCounts.total})` },
-            ...(stageCounts.warnings > 0
-              ? [{ id: 'warnings' as const, label: `Check Dates (${stageCounts.warnings})` }]
-              : []),
-          ].map((pill) => (
+            <input
+              type="text"
+              value={customOfficerDraft}
+              onChange={(e) => setCustomOfficerDraft(e.target.value)}
+              placeholder="Or type custom FSO name"
+              className="px-2.5 py-1 rounded-lg border border-line bg-surface text-ink text-[11px]"
+            />
             <button
-              key={pill.id}
               type="button"
-              onClick={() => setStageFilter(pill.id)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
-                stageFilter === pill.id
-                  ? 'bg-brand text-brand-fg border-brand'
-                  : 'bg-surface-muted text-ink-secondary border-line-subtle hover:border-line'
+              onClick={() => handleSaveActiveOfficer(customOfficerDraft)}
+              className="px-2.5 py-1 rounded-lg bg-brand text-brand-fg text-[11px] font-semibold cursor-pointer"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditingMyOfficer(false)}
+              className="px-2 py-1 text-[11px] text-ink-muted cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {/* Clean Filter Bar: 3 Status Tabs + Stage Select + Officer Select + Search */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-line-subtle">
+          <div
+            className="inline-flex items-center p-0.5 rounded-xl bg-surface-muted border border-line-subtle text-[11px]"
+            role="tablist"
+            aria-label="Register Status Tabs"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={pendingTabActive}
+              onClick={() => setStageFilter('all_pending')}
+              className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                pendingTabActive
+                  ? 'bg-brand text-brand-fg shadow-xs'
+                  : 'text-ink-secondary hover:text-ink'
               }`}
             >
-              {pill.label}
+              Pending ({stageCounts.pending})
             </button>
-          ))}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={stageFilter === 'completed_closed'}
+              onClick={() => setStageFilter('completed_closed')}
+              className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                stageFilter === 'completed_closed'
+                  ? 'bg-brand text-brand-fg shadow-xs'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
+            >
+              Completed ({stageCounts.completed_closed})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={stageFilter === 'all'}
+              onClick={() => setStageFilter('all')}
+              className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                stageFilter === 'all'
+                  ? 'bg-brand text-brand-fg shadow-xs'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
+            >
+              All ({stageCounts.total})
+            </button>
+          </div>
 
-          <div className="relative flex-1 min-w-[200px]">
+          <select
+            aria-label="Filter by notice stage"
+            value={stageFilter}
+            onChange={(e) => setStageFilter(e.target.value as StageFilter)}
+            className="px-2.5 py-1.5 rounded-xl border border-line bg-surface-muted text-ink text-xs font-medium focus:outline-none focus:border-brand cursor-pointer"
+          >
+            <option value="all_pending">Stage: All Pending ({stageCounts.pending})</option>
+            <option value="reply_received_reinspection_due">
+              Reply Recvd → Re-Inspect ({stageCounts.reply_received_reinspection_due})
+            </option>
+            <option value="notice_pending">Notice Pending ({stageCounts.notice_pending})</option>
+            <option value="notice_issued_waiting_reply">
+              Waiting Reply ({stageCounts.notice_issued_waiting_reply})
+            </option>
+            <option value="followup_done_pending_close">
+              Close on FoSCoS ({stageCounts.followup_done_pending_close})
+            </option>
+            <option value="completed_closed">Completed ({stageCounts.completed_closed})</option>
+            <option value="all">All Stages ({stageCounts.total})</option>
+            {stageCounts.warnings > 0 && (
+              <option value="warnings">Check Dates ({stageCounts.warnings})</option>
+            )}
+          </select>
+
+          <select
+            aria-label="Filter by FSO officer"
+            value={officerFilter}
+            onChange={(e) => setOfficerFilter(e.target.value)}
+            className="px-2.5 py-1.5 rounded-xl border border-line bg-surface-muted text-ink text-xs font-medium focus:outline-none focus:border-brand cursor-pointer"
+          >
+            <option value="my">FSO: My &amp; Tagged ({myScopeCount})</option>
+            <option value="tagged_to_me">Claimed from Others ({claimedCount})</option>
+            <option value="all">All Zone ({enriched.length})</option>
+            {detectedOfficers.map((o) => (
+              <option key={o.name} value={o.name}>
+                {o.name} ({o.count})
+              </option>
+            ))}
+          </select>
+
+          <div className="relative flex-1 min-w-[180px]">
             <Search className="w-3.5 h-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search shop, licence no., Inward no., or FSO..."
-              className="w-full pl-8 pr-3 py-1 rounded-lg border border-line bg-surface-muted text-ink text-xs focus:outline-none focus:border-brand"
+              className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-line bg-surface-muted text-ink text-xs focus:outline-none focus:border-brand"
             />
           </div>
         </div>

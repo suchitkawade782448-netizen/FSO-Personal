@@ -461,9 +461,9 @@ export function computeWorkflowGuidance(input: WorkflowComputeInput): WorkflowGu
   } else if (activeRoute === '/reports') {
     activitySummary = backupNeedsAttention
       ? 'Backup Recommended — Protect Vault Files'
-      : 'Charts, Monthly MIS & Google Drive Vault';
+      : 'Charts, Improvement Register, MIS & Google Drive';
     contextualInstruction =
-      'Download Monthly MIS Excel, verify charts, or save your systematic Shop Folder Vault to Google Drive.';
+      'Switch between Work Charts, Improvement Register, Monthly MIS & PDF, Drive Backup, and Field Guide.';
   }
 
   // Intelligent Next Recommended Action based on activeRoute + real state

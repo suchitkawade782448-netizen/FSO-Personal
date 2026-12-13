@@ -71,7 +71,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     href: '/reports',
     label: 'Excel & Google Drive',
     mobileLabel: 'Backup',
-    hint: 'Download Monthly MIS Excel, auto-save to Google Drive & Sample guide',
+    hint: 'Work Charts, Register Excel, Monthly MIS, Drive & Guide',
     icon: DatabaseBackup,
     primaryMobile: true,
   },

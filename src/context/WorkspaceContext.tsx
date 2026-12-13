@@ -21,7 +21,7 @@ export type FbosFilterTab =
   | 'answers_received'
   | 'none'
   | 'closed';
-export type ReportsTab = 'analytics' | 'mis' | 'backup' | 'guide';
+export type ReportsTab = 'analytics' | 'register' | 'mis' | 'backup' | 'guide';
 
 export interface WorkspaceDrafts {
   home: {

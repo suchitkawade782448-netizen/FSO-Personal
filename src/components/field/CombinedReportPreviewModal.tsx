@@ -12,6 +12,7 @@ import {
 import RegisterRowEditorModal from '@/components/field/RegisterRowEditorModal';
 import {
   buildOfficialRegisterPreviewRows,
+  exportCombinedRegisterWorkbook,
   exportExactFormatCombinedRegister,
   OFFICIAL_REGISTER_HEADERS,
   type OfficialRegisterExportRow,
@@ -41,7 +42,7 @@ export default function CombinedReportPreviewModal({
   const [scope, setScope] = useState<'my' | 'all'>(initialScope);
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'completed'>(initialStatusFilter);
   const [search, setSearch] = useState('');
-  const [downloading, setDownloading] = useState(false);
+  const [downloading, setDownloading] = useState<'exact' | 'summary' | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [editingRow, setEditingRow] = useState<OfficialRegisterExportRow | null>(null);
 
@@ -78,7 +79,7 @@ export default function CombinedReportPreviewModal({
   }, [allInScope, statusFilter, search]);
 
   async function handleDownloadExact() {
-    setDownloading(true);
+    setDownloading('exact');
     setStatusMsg(null);
     try {
       const mode = await exportExactFormatCombinedRegister({
@@ -93,7 +94,20 @@ export default function CombinedReportPreviewModal({
           : `Downloaded exact 18-column Excel (${filteredRows.length} rows matching your uploaded format)!`
       );
     } finally {
-      setDownloading(false);
+      setDownloading(null);
+    }
+  }
+
+  async function handleDownloadFourTabSummary() {
+    setDownloading('summary');
+    setStatusMsg(null);
+    try {
+      const res = await exportCombinedRegisterWorkbook(scope, activeOfficer || undefined);
+      setStatusMsg(
+        `Downloaded 4-Tab Summary (${res.pendingCount} Pending + ${res.completedCount} Completed across Excel, Manual & PDF/Word).`
+      );
+    } finally {
+      setDownloading(null);
     }
   }
 
@@ -190,12 +204,22 @@ export default function CombinedReportPreviewModal({
               </div>
               <button
                 type="button"
-                disabled={downloading || filteredRows.length === 0}
+                disabled={downloading !== null || filteredRows.length === 0}
                 onClick={handleDownloadExact}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                {downloading ? 'Preparing...' : `Download Exact Excel (${filteredRows.length})`}
+                {downloading === 'exact' ? 'Preparing...' : `Download Exact 18-Col Excel (${filteredRows.length})`}
+              </button>
+              <button
+                type="button"
+                disabled={downloading !== null || inspections.length === 0}
+                onClick={handleDownloadFourTabSummary}
+                title="Download 4-tab summary workbook (Summary + Pending + Completed + Officer Tags)"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover disabled:opacity-50 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {downloading === 'summary' ? 'Building...' : '4-Tab Summary (.xlsx)'}
               </button>
             </div>
           </div>

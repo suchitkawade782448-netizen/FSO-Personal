@@ -8,6 +8,7 @@ import {
   BookOpen,
   Briefcase,
   CheckCircle2,
+  ClipboardCheck,
   Cloud,
   CloudOff,
   DatabaseBackup,
@@ -30,7 +31,6 @@ import {
   InspectionStatusDonut,
   MonthlyActivityBarChart,
 } from '@/components/analytics/FsoCharts';
-import CombinedReportPreviewModal from '@/components/field/CombinedReportPreviewModal';
 import FilePreviewModal from '@/components/field/FilePreviewModal';
 import ImprovementRegisterPanel from '@/components/field/ImprovementRegisterPanel';
 import RegisterImportModal from '@/components/field/RegisterImportModal';
@@ -65,7 +65,6 @@ import {
 } from '@/lib/googleDriveSync';
 import {
   exportChargeHandoverWorkbook,
-  exportCombinedRegisterWorkbook,
   exportMonthlyMisWorkbook,
 } from '@/lib/excelEngine';
 
@@ -77,7 +76,9 @@ function ReportsAndBackupInner() {
   const searchParams = useSearchParams();
   const paramTab = searchParams.get('tab');
   const initialTab: ReportsTab =
-    paramTab === 'mis' || paramTab === 'backup' || paramTab === 'guide' ? paramTab : 'analytics';
+    paramTab === 'register' || paramTab === 'mis' || paramTab === 'backup' || paramTab === 'guide'
+      ? paramTab
+      : 'analytics';
 
   const { drafts, updateSection } = useWorkspaceDrafts();
   const profile = useLiveQuery(() => db.profile.get('default'), []);
@@ -92,8 +93,6 @@ function ReportsAndBackupInner() {
   });
   const [exportingMis, setExportingMis] = useState(false);
   const [exportingHandover, setExportingHandover] = useState(false);
-  const [exportingCombined, setExportingCombined] = useState<'my' | 'all' | null>(null);
-  const [reportPreviewScope, setReportPreviewScope] = useState<'my' | 'all' | null>(null);
   const [pendingRegisterImport, setPendingRegisterImport] = useState<{
     parsed: ParsedImprovementRegisterResult;
     fileName: string;
@@ -169,7 +168,7 @@ function ReportsAndBackupInner() {
   }, []);
 
   useEffect(() => {
-    if (paramTab === 'analytics' || paramTab === 'mis' || paramTab === 'backup' || paramTab === 'guide') {
+    if (paramTab === 'analytics' || paramTab === 'register' || paramTab === 'mis' || paramTab === 'backup' || paramTab === 'guide') {
       queueMicrotask(() => {
         updateSection('reports', { tabOverride: paramTab });
       });
@@ -199,22 +198,6 @@ function ReportsAndBackupInner() {
       setStatusMsg(err instanceof Error ? err.message : 'Handover export failed.');
     } finally {
       setExportingHandover(false);
-    }
-  }
-
-  async function handleExportCombined(scope: 'my' | 'all') {
-    setExportingCombined(scope);
-    setStatusMsg(null);
-    try {
-      const officer = profile?.registerFsoName || profile?.name || undefined;
-      const res = await exportCombinedRegisterWorkbook(scope, officer);
-      setStatusMsg(
-        `Exported Combined Report (${res.pendingCount} Pending + ${res.completedCount} Completed across Excel, Manual & PDF/Word entries)!`
-      );
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Combined Excel export failed.');
-    } finally {
-      setExportingCombined(null);
     }
   }
 
@@ -414,7 +397,31 @@ function ReportsAndBackupInner() {
             }`}
           >
             <BarChart3 className="w-3.5 h-3.5" />
-            My Work Charts
+            Work Charts
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'register'}
+            onClick={() => setTabOverride('register')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
+              activeTab === 'register'
+                ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
+            }`}
+          >
+            <ClipboardCheck className="w-3.5 h-3.5" />
+            Improvement Register
+            {inspections.length > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                  activeTab === 'register' ? 'bg-black/15 text-brand-fg' : 'bg-surface text-ink-secondary'
+                }`}
+              >
+                {inspections.length}
+              </span>
+            )}
           </button>
 
           <button
@@ -429,7 +436,7 @@ function ReportsAndBackupInner() {
             }`}
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
-            Download Monthly Excel
+            Monthly MIS &amp; PDF
           </button>
 
           <button
@@ -444,7 +451,7 @@ function ReportsAndBackupInner() {
             }`}
           >
             <DatabaseBackup className="w-3.5 h-3.5" />
-            Google Drive Auto-Save ({formatBytes(storageInfo.totalFileBytes)})
+            Drive &amp; Backup
           </button>
 
           <button
@@ -459,7 +466,7 @@ function ReportsAndBackupInner() {
             }`}
           >
             <BookOpen className="w-3.5 h-3.5" />
-            Sample Qty Cheat-Sheet
+            Field Guide
           </button>
         </div>
 
@@ -533,6 +540,26 @@ function ReportsAndBackupInner() {
           </div>
         )}
 
+        <input
+          ref={registerUploadRef}
+          type="file"
+          accept=".xlsx"
+          onChange={handleUploadZoneRegister}
+          className="hidden"
+        />
+
+        {activeTab === 'register' && (
+          <div className="no-print lg:h-full min-h-0 flex flex-col">
+            <ImprovementRegisterPanel
+              profile={profile}
+              shops={shops}
+              inspections={inspections}
+              files={files}
+              onTriggerUploadRegister={() => registerUploadRef.current?.click()}
+            />
+          </div>
+        )}
+
         {activeTab === 'mis' && (
           <div className="space-y-3">
             <section className="no-print bg-surface rounded-2xl border border-line-subtle p-4 sm:p-5 space-y-3">
@@ -541,7 +568,7 @@ function ReportsAndBackupInner() {
                 <h1 className="text-base font-bold text-ink">Monthly MIS Excel, Charge Handover &amp; Printable PDF</h1>
               </div>
               <p className="text-xs text-ink-muted">
-                Exports a 4-sheet formatted Excel workbook or prints an A4 Monthly Performance Summary PDF for submission.
+                Exports a 4-sheet Monthly MIS Excel workbook or prints the A4 Monthly Performance Summary PDF below. For Zone Improvement Register upload &amp; exact 18-col report, use the dedicated <strong>Improvement Register</strong> tab.
               </p>
 
               <div className="flex flex-wrap items-end gap-2.5 text-xs">
@@ -581,55 +608,7 @@ function ReportsAndBackupInner() {
                   {exportingHandover ? 'Preparing...' : 'Charge Handover Pack (.xlsx)'}
                 </button>
               </div>
-
-              <div className="pt-3 border-t border-line-subtle flex flex-wrap items-center gap-2 text-xs">
-                <input
-                  ref={registerUploadRef}
-                  type="file"
-                  accept=".xlsx"
-                  onChange={handleUploadZoneRegister}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => registerUploadRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-semibold bg-surface-muted text-ink border border-line hover:border-brand cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5 text-brand" />
-                  Upload Zone Improvement Register (.xlsx)
-                </button>
-                <button
-                  type="button"
-                  disabled={inspections.length === 0}
-                  onClick={() => setReportPreviewScope('my')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                  View &amp; Download Exact 18-Col Report
-                </button>
-                <button
-                  type="button"
-                  disabled={exportingCombined !== null || inspections.length === 0}
-                  onClick={() => handleExportCombined('my')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover disabled:opacity-50 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  {exportingCombined === 'my'
-                    ? 'Exporting...'
-                    : '4-Tab Summary (.xlsx)'}
-                </button>
-              </div>
             </section>
-
-            <div className="no-print">
-              <ImprovementRegisterPanel
-                profile={profile}
-                shops={shops}
-                inspections={inspections}
-                files={files}
-                onTriggerUploadRegister={() => registerUploadRef.current?.click()}
-              />
-            </div>
 
             {/* Printable A4 Monthly MIS Summary Sheet */}
             <article className="bg-white rounded-2xl border border-slate-300 p-5 sm:p-7 space-y-4 text-slate-900 shadow-xs print:border-0 print:shadow-none print:p-3 print-reset-scroll">
@@ -1131,16 +1110,6 @@ function ReportsAndBackupInner() {
       {previewFile && (
         <FilePreviewModal file={previewFile} shops={shops} onClose={() => setPreviewFile(null)} />
       )}
-      {reportPreviewScope && (
-        <CombinedReportPreviewModal
-          profile={profile}
-          shops={shops}
-          inspections={inspections}
-          files={files}
-          initialScope={reportPreviewScope}
-          onClose={() => setReportPreviewScope(null)}
-        />
-      )}
       {pendingRegisterImport && (
         <RegisterImportModal
           parsed={pendingRegisterImport.parsed}
@@ -1149,6 +1118,7 @@ function ReportsAndBackupInner() {
           onClose={() => setPendingRegisterImport(null)}
           onImported={(summary) => {
             setPendingRegisterImport(null);
+            setTabOverride('register');
             setStatusMsg(
               `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops, ${summary.createdInspections + summary.updatedInspections} records tagged under "${summary.selectedOfficer}").`
             );
