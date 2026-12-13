@@ -23,6 +23,7 @@ import FilePreviewModal from '@/components/field/FilePreviewModal';
 import ImprovementRegisterPanel from '@/components/field/ImprovementRegisterPanel';
 import QuickVisitModal from '@/components/field/QuickVisitModal';
 import RegisterImportModal from '@/components/field/RegisterImportModal';
+import ModalPortal from '@/components/ui/ModalPortal';
 import { useWorkspaceDrafts, type FbosFilterTab } from '@/context/WorkspaceContext';
 import { db, formatBytes, formatDisplayDate, uid } from '@/lib/db';
 import { exportShopCaseZip } from '@/lib/caseExporter';
@@ -35,7 +36,7 @@ import { parseShopsFromSpreadsheet } from '@/lib/fileExtractor';
 import { normalizeSearchText } from '@/lib/marathiTools';
 import { parseImprovementRegisterFile, type ParsedImprovementRegisterResult } from '@/lib/registerParser';
 import { collectKnownOfficerNames, tagShopToOfficer, untagShopFromOfficer } from '@/lib/registerSync';
-import type { FboShop, InspectionRecord, ShopNoticeStatus, StoredFile } from '@/lib/types';
+import { DOC_CATEGORY_OPTIONS, type FboShop, type InspectionRecord, type ShopNoticeStatus, type StoredFile } from '@/lib/types';
 
 type FilterTab = FbosFilterTab;
 
@@ -241,10 +242,14 @@ function FbosCabinetInner() {
     return filteredShops[0] || null;
   }, [shops, activeShopId, filteredShops]);
 
-  const selectedFiles = useMemo(
-    () => (selectedShop ? filesByShop.get(selectedShop.id) || [] : []),
-    [selectedShop, filesByShop]
-  );
+  const selectedFiles = useMemo(() => {
+    if (!selectedShop) return [];
+    const list = filesByShop.get(selectedShop.id) || [];
+    const order = new Map(DOC_CATEGORY_OPTIONS.map((o, idx) => [o.id, idx]));
+    return [...list].sort(
+      (a, b) => (order.get(a.docCategory) ?? 99) - (order.get(b.docCategory) ?? 99)
+    );
+  }, [selectedShop, filesByShop]);
 
   const selectedInspections = useMemo(
     () => (selectedShop ? inspectionsByShop.get(selectedShop.id) || [] : []),
@@ -613,7 +618,7 @@ function FbosCabinetInner() {
         </div>
       ) : (
       <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
-        <div className="lg:col-span-5 fso-card rounded-2xl p-2.5 space-y-2 max-h-[55vh] lg:max-h-none lg:h-full overflow-y-auto pane-scroll">
+        <div className="lg:col-span-5 min-w-0 fso-card rounded-2xl p-2.5 space-y-2 max-h-[55vh] lg:max-h-none lg:h-full overflow-y-auto pane-scroll">
           {filteredShops.length === 0 ? (
             <div className="py-8 px-3 text-center text-xs text-ink-muted space-y-2">
               <FolderOpen className="w-8 h-8 text-ink-muted mx-auto opacity-50" />
@@ -637,8 +642,8 @@ function FbosCabinetInner() {
                       : 'border-line-subtle bg-surface hover:bg-surface-muted/70'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="text-xs sm:text-sm font-bold text-ink truncate">{shop.shopName}</div>
+                  <div className="flex items-start justify-between gap-2 min-w-0">
+                    <div className="text-xs sm:text-sm font-bold text-ink truncate min-w-0">{shop.shopName}</div>
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border shrink-0 ${badge.cls}`}>
                       {badge.label}
                     </span>
@@ -663,7 +668,7 @@ function FbosCabinetInner() {
           )}
         </div>
 
-        <div className="lg:col-span-7 fso-card rounded-2xl p-3.5 sm:p-4 lg:h-full lg:flex lg:flex-col lg:min-h-0 space-y-3 lg:space-y-0">
+        <div className="lg:col-span-7 min-w-0 fso-card rounded-2xl p-3.5 sm:p-4 lg:h-full lg:flex lg:flex-col lg:min-h-0 space-y-3 lg:space-y-0">
           {!selectedShop ? (
             <div className="py-12 lg:my-auto text-center text-xs text-ink-muted space-y-2.5">
               <div className="fso-float mx-auto w-12 h-12 rounded-2xl bg-brand-soft text-brand border border-brand-border flex items-center justify-center shadow-xs">
@@ -673,27 +678,37 @@ function FbosCabinetInner() {
             </div>
           ) : (
             <>
-              <div className="shrink-0 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 border-b border-line-subtle pb-3 mb-2.5">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-base font-bold text-ink">{selectedShop.shopName}</h2>
-                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${(STATUS_BADGE[selectedShop.noticeStatus] || STATUS_BADGE.none).cls}`}>
+              <div className="shrink-0 space-y-2.5 border-b border-line-subtle pb-3 mb-2.5 min-w-0">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <h2 className="text-sm sm:text-base font-bold text-ink break-words flex-1 min-w-[180px]">
+                      {selectedShop.shopName}
+                    </h2>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap shrink-0 ${(STATUS_BADGE[selectedShop.noticeStatus] || STATUS_BADGE.none).cls}`}
+                    >
                       {(STATUS_BADGE[selectedShop.noticeStatus] || STATUS_BADGE.none).label}
                     </span>
                   </div>
                   <div className="text-xs text-ink-secondary space-y-0.5">
-                    <div>
-                      <strong>FSSAI:</strong> {selectedShop.fssaiNo || 'Not added'} · <strong>Owner:</strong> {selectedShop.ownerName || '—'}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                      <span>
+                        <strong>FSSAI:</strong> {selectedShop.fssaiNo || 'Not added'}
+                      </span>
+                      <span>
+                        <strong>Owner:</strong> {selectedShop.ownerName || '—'}
+                      </span>
                     </div>
-                    <div>
+                    <div className="break-words">
                       <strong>Area/Address:</strong> {selectedShop.wardArea ? `${selectedShop.wardArea} — ` : ''}
                       {selectedShop.address || '—'}
                     </div>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                   <AssigneeSelect
+                    compact
                     currentAssignee={selectedShop.taggedToFsoName || selectedShop.assignedFsoName}
                     originalAssignee={selectedShop.assignedFsoName}
                     myOfficerName={myOfficerName}
@@ -705,22 +720,22 @@ function FbosCabinetInner() {
                     type="button"
                     onClick={() => openEditShopModal(selectedShop)}
                     title="Edit shop details"
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-surface-muted text-ink border border-line hover:opacity-85 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-surface-muted text-ink border border-line hover:border-brand cursor-pointer"
                   >
-                    <Pencil className="w-3.5 h-3.5" />
+                    <Pencil className="w-3 h-3" />
                     Edit
                   </button>
                   <button
                     type="button"
                     onClick={() => handleDeleteShop(selectedShop.id)}
                     title="Delete shop folder"
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
                       confirmDeleteShopId === selectedShop.id
                         ? 'bg-danger-solid text-white border-danger-solid'
                         : 'bg-surface-muted text-danger-ink border-line hover:bg-danger-bg'
                     }`}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="w-3 h-3" />
                     {confirmDeleteShopId === selectedShop.id ? 'Confirm Delete' : 'Delete'}
                   </button>
                   <button
@@ -729,25 +744,25 @@ function FbosCabinetInner() {
                       setEditingVisit(null);
                       setVisitModalOpen(true);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover cursor-pointer"
                   >
-                    <ClipboardCheck className="w-3.5 h-3.5" />
+                    <ClipboardCheck className="w-3 h-3" />
                     Log Visit
                   </button>
                   <button
                     type="button"
                     disabled={exportingZip || (selectedFiles.length === 0 && selectedInspections.length === 0)}
                     onClick={handleExportZip}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-40 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-40 cursor-pointer"
                   >
-                    <Archive className="w-3.5 h-3.5" />
+                    <Archive className="w-3 h-3" />
                     {exportingZip ? 'Zipping...' : 'Export Case ZIP'}
                   </button>
                 </div>
               </div>
 
               {/* 4-Step Shop Status Progress Strip */}
-              <div className="shrink-0 grid grid-cols-4 gap-1.5 mb-2.5 text-[10px] sm:text-[11px]">
+              <div className="shrink-0 grid grid-cols-2 sm:grid-cols-4 gap-1.5 mb-2.5 text-[10px] sm:text-[11px]">
                 {[
                   {
                     step: '1. Visited',
@@ -840,25 +855,36 @@ function FbosCabinetInner() {
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 fso-stagger">
-                        {selectedFiles.map((f) => (
-                          <button
-                            key={f.id}
-                            type="button"
-                            onClick={() => setPreviewFile(f)}
-                            className="fso-row-card text-left p-2.5 rounded-xl bg-surface-muted border border-line-subtle hover:border-brand flex items-start justify-between gap-2 cursor-pointer"
-                          >
-                            <div className="flex items-start gap-2 min-w-0">
-                              <FileText className="w-4 h-4 text-brand shrink-0 mt-0.5" />
-                              <div className="min-w-0">
-                                <div className="text-xs font-bold text-ink truncate">{f.fileName}</div>
-                                <div className="text-[11px] text-ink-muted">
-                                  {f.docCategory} · {formatBytes(f.sizeBytes)}
+                        {selectedFiles.map((f) => {
+                          const catLabel =
+                            DOC_CATEGORY_OPTIONS.find((opt) => opt.id === f.docCategory)?.label.split('(')[0].trim() ||
+                            f.docCategory;
+                          return (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => setPreviewFile(f)}
+                              className="fso-row-card text-left p-2.5 rounded-xl bg-surface-muted border border-line-subtle hover:border-brand flex items-start justify-between gap-2 cursor-pointer min-w-0"
+                            >
+                              <div className="flex items-start gap-2 min-w-0">
+                                <FileText className="w-4 h-4 text-brand shrink-0 mt-0.5" />
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="text-xs font-bold text-ink truncate">{f.fileName}</div>
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
+                                    <span className="px-1.5 py-0.5 rounded bg-brand-soft text-brand-ink font-semibold border border-brand-border/50 truncate max-w-[165px]">
+                                      {catLabel}
+                                    </span>
+                                    <span>{formatBytes(f.sizeBytes)}</span>
+                                    {f.extractedMeta?.detectedDate && (
+                                      <span>· {formatDisplayDate(f.extractedMeta.detectedDate)}</span>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
-                            </div>
-                            <span className="text-[11px] font-semibold text-brand shrink-0">Open</span>
-                          </button>
-                        ))}
+                              <span className="text-[11px] font-semibold text-brand shrink-0">Open</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -946,10 +972,10 @@ function FbosCabinetInner() {
       )}
 
       {addModalOpen && (
-        <div className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <ModalPortal onClose={() => setAddModalOpen(false)} zIndexClass="z-50" ariaLabel="Add or Edit Shop">
           <form
             onSubmit={handleAddOrUpdateShop}
-            className="w-full sm:max-w-lg bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3 max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain"
+            className="w-full sm:max-w-lg bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3 max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-line-subtle pb-2">
               <h3 className="text-sm font-bold text-ink">
@@ -1044,7 +1070,7 @@ function FbosCabinetInner() {
               </button>
             </div>
           </form>
-        </div>
+        </ModalPortal>
       )}
 
       {previewFile && (

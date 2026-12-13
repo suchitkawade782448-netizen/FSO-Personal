@@ -21,6 +21,7 @@ import RegisterRowEditorModal from '@/components/field/RegisterRowEditorModal';
 import { formatDisplayDate, todayISO } from '@/lib/db';
 import type { RegisterStage } from '@/lib/registerParser';
 import {
+  collectCustomRegisterColumns,
   collectKnownOfficerNames,
   computeCombinedStage,
   getEffectiveOfficer,
@@ -116,6 +117,10 @@ export default function ImprovementRegisterPanel({
   const knownOfficers = useMemo(
     () => collectKnownOfficerNames(shops, inspections, activeOfficer),
     [shops, inspections, activeOfficer]
+  );
+  const customColumns = useMemo(
+    () => collectCustomRegisterColumns(profile, inspections),
+    [profile, inspections]
   );
 
   const shopMap = useMemo(() => new Map(shops.map((s) => [s.id, s])), [shops]);
@@ -749,6 +754,7 @@ export default function ImprovementRegisterPanel({
           existingShop={editorTarget.shop}
           myOfficerName={activeOfficer}
           knownOfficers={knownOfficers}
+          customColumns={customColumns}
           onClose={() => setEditorTarget(null)}
           onSaved={(msg) => {
             setEditorTarget(null);

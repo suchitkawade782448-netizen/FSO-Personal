@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { CheckCircle2, Plus, Store, X } from 'lucide-react';
 import MarathiTextArea from '@/components/field/MarathiTextArea';
 import ShopPickerCombobox from '@/components/field/ShopPickerCombobox';
+import ModalPortal from '@/components/ui/ModalPortal';
 import { addDaysISO, db, todayISO, uid } from '@/lib/db';
 import { findMatchingShop } from '@/lib/fileExtractor';
 import type { FboShop, InspectionRecord, VisitOutcome } from '@/lib/types';
@@ -370,8 +371,8 @@ export default function QuickVisitModal({
   onClose: () => void;
 }) {
   return (
-    <div className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full sm:max-w-lg bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3 max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain">
+    <ModalPortal onClose={onClose} zIndexClass="z-50" ariaLabel="Inspection Visit / Notice Form">
+      <div className="w-full sm:max-w-lg bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3 max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain shadow-2xl">
         <div className="flex items-center justify-between border-b border-line-subtle pb-2">
           <div>
             <h3 className="text-sm font-bold text-ink">
@@ -392,6 +393,6 @@ export default function QuickVisitModal({
           onSaved={() => onClose()}
         />
       </div>
-    </div>
+    </ModalPortal>
   );
 }

@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } fro
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { X } from 'lucide-react';
+import { ChevronsLeft, ChevronsRight, X } from 'lucide-react';
 import MobileAlertsModal from '@/components/field/MobileAlertsModal';
 import { NAV_ITEMS } from '@/config/navigation';
 import { getThemeSnapshot, setAppTheme, subscribeTheme } from '@/config/theme';
@@ -30,6 +30,7 @@ import type { OfficerProfile } from '@/lib/types';
 import { computeWorkflowGuidance } from '@/lib/workflowEngine';
 import PinLockOverlay, { sha256Pin } from './PinLockOverlay';
 import TopNavBar from './TopNavBar';
+import ModalPortal from '@/components/ui/ModalPortal';
 
 function subscribeOnline(callback: () => void) {
   window.addEventListener('online', callback);
@@ -264,8 +265,6 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           isOnline={isOnline}
           theme={theme === 'dark' ? 'dark' : 'light'}
           pinEnabled={pinEnabled}
-          sidebarCollapsed={sidebarCollapsed}
-          onToggleSidebar={() => setSidebarCollapsed((prev) => !prev)}
           onToggleTheme={toggleTheme}
           onLockNow={handleLockNow}
           onOpenProfile={openProfileModal}
@@ -345,12 +344,38 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
             })}
           </nav>
 
-          {!sidebarCollapsed && (
-            <div className="p-3 border-t border-line-subtle text-[10px] text-ink-muted flex items-center justify-between">
-              <span>{guidance.counts.completed}/{guidance.counts.total} Ready</span>
-              <span className="font-semibold text-ink-secondary">{guidance.counts.progressPercent}%</span>
-            </div>
-          )}
+          <div
+            className={`p-2.5 border-t border-line-subtle flex items-center ${
+              sidebarCollapsed ? 'justify-center' : 'justify-between gap-2'
+            }`}
+          >
+            {!sidebarCollapsed && (
+              <div className="text-[10px] text-ink-muted flex items-center gap-1.5 min-w-0">
+                <span>
+                  {guidance.counts.completed}/{guidance.counts.total} Ready
+                </span>
+                <span className="font-semibold text-ink-secondary">
+                  · {guidance.counts.progressPercent}%
+                </span>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((prev) => !prev)}
+              aria-label={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+              title={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-surface-muted text-ink-secondary hover:text-ink border border-line-subtle hover:border-line text-[11px] font-medium cursor-pointer shrink-0 transition-colors"
+            >
+              {sidebarCollapsed ? (
+                <ChevronsRight className="w-4 h-4" />
+              ) : (
+                <>
+                  <ChevronsLeft className="w-3.5 h-3.5" />
+                  <span>Hide</span>
+                </>
+              )}
+            </button>
+          </div>
         </aside>
 
         {/* Single Active Full-Width Workspace */}
@@ -382,10 +407,10 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
 
       {/* Officer Profile Setup Modal */}
       {profileModalOpen && formState && (
-        <div className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <ModalPortal onClose={() => setProfileModalOpen(false)} zIndexClass="z-50" ariaLabel="Officer Profile Setup">
           <form
             onSubmit={handleSaveProfile}
-            className="w-full sm:max-w-lg bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3 max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain"
+            className="w-full sm:max-w-lg bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3 max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-line-subtle pb-2">
               <div>
@@ -540,7 +565,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
               </div>
             </div>
           </form>
-        </div>
+        </ModalPortal>
       )}
 
       {isPinLocked && <PinLockOverlay />}

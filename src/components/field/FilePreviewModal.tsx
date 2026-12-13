@@ -24,6 +24,7 @@ import { streamParseXlsxWorkbook } from '@/lib/registerParser';
 import { syncUploadedFileMetadataToShop } from '@/lib/registerSync';
 import { runScanOcrOnFile } from '@/lib/scanOcr';
 import { DOC_CATEGORY_OPTIONS, type DocCategory, type FboShop, type StoredFile } from '@/lib/types';
+import ModalPortal from '@/components/ui/ModalPortal';
 
 export default function FilePreviewModal({
   file,
@@ -228,8 +229,13 @@ export default function FilePreviewModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-overlay flex items-center justify-center p-2 sm:p-4">
-      <div className="w-full max-w-4xl bg-surface rounded-2xl border border-line overflow-hidden flex flex-col max-h-[92dvh] shadow-2xl">
+    <ModalPortal
+      onClose={onClose}
+      zIndexClass="z-[60]"
+      alignClass="items-end sm:items-center justify-center p-0 sm:p-4"
+      ariaLabel={file.fileName}
+    >
+      <div className="w-full max-w-4xl bg-surface rounded-t-2xl sm:rounded-2xl border border-line overflow-hidden flex flex-col max-h-[92dvh] shadow-2xl">
         <div className="px-4 py-3 border-b border-line-subtle flex items-start justify-between gap-2 bg-surface-muted">
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-ink truncate">{file.fileName}</h3>
@@ -549,6 +555,6 @@ export default function FilePreviewModal({
           </div>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

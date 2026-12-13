@@ -73,6 +73,7 @@ export interface OfficerProfile {
   officeAddress: string;
   defaultNoticeDays: number;
   defaultReinspectDays: number;
+  customRegisterColumns?: string[];
   lastBackupAt?: number;
   updatedAt: number;
 }

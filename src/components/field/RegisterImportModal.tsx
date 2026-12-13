@@ -6,6 +6,7 @@ import { db, uid } from '@/lib/db';
 import { buildWorkbookBlobFromRows } from '@/lib/excelEngine';
 import type { ParsedImprovementRegisterResult } from '@/lib/registerParser';
 import { importImprovementRegisterToDb, type RegisterImportSummary } from '@/lib/registerSync';
+import ModalPortal from '@/components/ui/ModalPortal';
 
 interface RegisterImportModalProps {
   parsed: ParsedImprovementRegisterResult;
@@ -121,7 +122,7 @@ export default function RegisterImportModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <ModalPortal onClose={onClose} zIndexClass="z-50" ariaLabel="Zone Improvement Register Import">
       <div className="w-full sm:max-w-xl bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3.5 max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain shadow-2xl">
         <div className="flex items-start justify-between gap-2 border-b border-line-subtle pb-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -275,6 +276,6 @@ export default function RegisterImportModal({
           </button>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

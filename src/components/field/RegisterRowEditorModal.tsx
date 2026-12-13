@@ -2,8 +2,9 @@
 
 import React, { useState } from 'react';
 import { CheckCircle2, Store, UserPlus, X } from 'lucide-react';
+import ModalPortal from '@/components/ui/ModalPortal';
 import { todayISO } from '@/lib/db';
-import { saveFullRegisterEntry } from '@/lib/registerSync';
+import { saveFullRegisterEntry, CUSTOM_REGISTER_COL_PREFIX } from '@/lib/registerSync';
 import type { FboShop, InspectionRecord } from '@/lib/types';
 
 interface RegisterRowEditorModalProps {
@@ -11,6 +12,7 @@ interface RegisterRowEditorModalProps {
   existingShop?: FboShop;
   myOfficerName: string;
   knownOfficers: string[];
+  customColumns?: string[];
   onClose: () => void;
   onSaved: (message: string) => void;
 }
@@ -20,6 +22,7 @@ export default function RegisterRowEditorModal({
   existingShop,
   myOfficerName,
   knownOfficers,
+  customColumns = [],
   onClose,
   onSaved,
 }: RegisterRowEditorModalProps) {
@@ -61,6 +64,14 @@ export default function RegisterRowEditorModal({
     existingInspection?.finalRemark || existingInspection?.notes || ''
   );
   const [closedOnFoscos, setClosedOnFoscos] = useState(Boolean(existingInspection?.closedOnFoscos));
+  const [customValues, setCustomValues] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {};
+    const extra = existingInspection?.extraFields || {};
+    for (const col of customColumns) {
+      initial[col] = extra[`${CUSTOM_REGISTER_COL_PREFIX}${col}`] || '';
+    }
+    return initial;
+  });
   const [saving, setSaving] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -95,6 +106,7 @@ export default function RegisterRowEditorModal({
         appealStatus,
         finalRemark,
         closedOnFoscos,
+        customValues: customColumns.length > 0 ? customValues : undefined,
       });
       onSaved(
         existingInspection
@@ -107,19 +119,23 @@ export default function RegisterRowEditorModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <ModalPortal
+      onClose={onClose}
+      zIndexClass="z-[60]"
+      ariaLabel={existingInspection ? 'Edit Improvement Register Entry & Shop' : 'Add New FBO / Improvement Register Entry'}
+    >
       <form
         onSubmit={handleSubmit}
-        className="w-full sm:max-w-2xl bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3 max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain shadow-2xl"
+        className="w-full sm:max-w-2xl bg-surface rounded-t-2xl sm:rounded-2xl border border-line max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl"
       >
-        <div className="flex items-start justify-between gap-2 border-b border-line-subtle pb-2.5">
-          <div className="flex items-center gap-2">
-            <Store className="w-4 h-4 text-brand shrink-0" />
-            <div>
-              <h3 className="text-sm font-bold text-ink">
+        <div className="shrink-0 flex items-start justify-between gap-2 px-4 py-3 border-b border-line-subtle bg-surface-muted/70">
+          <div className="flex items-start gap-2 min-w-0">
+            <Store className="w-4 h-4 text-brand shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-ink truncate">
                 {existingInspection ? 'Edit Improvement Register Entry & Shop' : 'Add New FBO / Improvement Register Entry'}
               </h3>
-              <p className="text-[11px] text-ink-muted">
+              <p className="text-[11px] text-ink-muted line-clamp-2">
                 All edits automatically sync Shop Name, Inspection Dates, Today Alerts &amp; Combined Excel.
               </p>
             </div>
@@ -127,12 +143,14 @@ export default function RegisterRowEditorModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-ink-muted hover:text-ink cursor-pointer"
+            aria-label="Close Edit Dialog"
+            className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pane-scroll overscroll-contain p-4 space-y-3">
         {/* Shop & Assignee Details */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
           <label className="space-y-1 sm:col-span-2">
@@ -399,11 +417,34 @@ export default function RegisterRowEditorModal({
           </div>
         </div>
 
-        <div className="flex justify-end gap-2 pt-2 border-t border-line-subtle">
+        {customColumns.length > 0 && (
+          <div className="p-3 rounded-xl bg-brand-soft/40 border border-brand-border space-y-2 text-xs">
+            <div className="font-bold text-brand-ink">Extra Custom Columns ({customColumns.length})</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {customColumns.map((col) => (
+                <label key={col} className="space-y-1 min-w-0">
+                  <span className="font-semibold text-ink-secondary">{col}</span>
+                  <input
+                    type="text"
+                    value={customValues[col] || ''}
+                    onChange={(e) =>
+                      setCustomValues((prev) => ({ ...prev, [col]: e.target.value }))
+                    }
+                    placeholder={`Enter ${col}`}
+                    className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-ink"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+        </div>
+
+        <div className="shrink-0 flex justify-end gap-2 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-line-subtle bg-surface-muted/70">
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-line text-ink-secondary cursor-pointer"
+            className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-line bg-surface text-ink-secondary hover:text-ink cursor-pointer"
           >
             Cancel
           </button>
@@ -417,6 +458,6 @@ export default function RegisterRowEditorModal({
           </button>
         </div>
       </form>
-    </div>
+    </ModalPortal>
   );
 }

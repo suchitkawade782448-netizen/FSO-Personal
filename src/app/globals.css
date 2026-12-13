@@ -167,7 +167,7 @@ html.fso-theme-transition *::after {
 }
 
 .fso-tab-enter {
-  animation: fsoFadeSlideUp 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fsoFadeSlideUp 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .fso-float {
@@ -175,7 +175,7 @@ html.fso-theme-transition *::after {
 }
 
 .fso-stagger > * {
-  animation: fsoFadeSlideUp 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fsoFadeSlideUp 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 .fso-stagger > *:nth-child(1) { animation-delay: 20ms; }
 .fso-stagger > *:nth-child(2) { animation-delay: 60ms; }

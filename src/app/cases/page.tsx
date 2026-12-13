@@ -9,6 +9,7 @@ import { db, daysDiffFromToday, formatDisplayDate, todayISO } from '@/lib/db';
 import { createCaseRecord, updateCaseRecord } from '@/lib/caseActions';
 import { downloadCalendarEventIcs } from '@/lib/caseExporter';
 import type { LegalCaseRecord } from '@/lib/types';
+import ModalPortal from '@/components/ui/ModalPortal';
 
 const CASE_TYPE_LABELS: Record<LegalCaseRecord['caseType'], string> = {
   ao_sec68: 'AO Adjudication (Sec 68)',
@@ -260,8 +261,8 @@ export default function CasesPage() {
       </div>
 
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <form onSubmit={handleSaveCase} className="w-full sm:max-w-lg bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3 max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain">
+        <ModalPortal onClose={() => setModalOpen(false)} zIndexClass="z-50" ariaLabel="New Legal Case">
+          <form onSubmit={handleSaveCase} className="w-full sm:max-w-lg bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3 max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain shadow-2xl">
             <div className="flex items-center justify-between border-b border-line-subtle pb-2">
               <h3 className="text-sm font-bold text-ink">New AO / Court / Compounding Case</h3>
               <button type="button" onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg text-ink-muted cursor-pointer">
@@ -317,7 +318,7 @@ export default function CasesPage() {
               <button type="submit" className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover cursor-pointer">Create Case</button>
             </div>
           </form>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );

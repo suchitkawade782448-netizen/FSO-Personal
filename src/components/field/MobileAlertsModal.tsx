@@ -26,6 +26,7 @@ import {
   updateMobileNotifyPrefs,
 } from '@/lib/mobileNotifications';
 import type { FboShop, InspectionRecord, LegalCaseRecord, SampleRecord } from '@/lib/types';
+import ModalPortal from '@/components/ui/ModalPortal';
 
 interface MobileAlertsModalProps {
   shops: FboShop[];
@@ -273,7 +274,7 @@ export default function MobileAlertsModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <ModalPortal onClose={onClose} zIndexClass="z-50" ariaLabel="Mobile Push & Telegram Task Alerts">
       <div className="w-full sm:max-w-2xl bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3.5 max-h-[90dvh] overflow-y-auto pane-scroll shadow-2xl">
         <div className="flex items-start justify-between gap-2 border-b border-line-subtle pb-3">
           <div className="flex items-center gap-2.5">
@@ -531,6 +532,6 @@ export default function MobileAlertsModal({
           </div>
         )}
       </div>
-    </div>
+    </ModalPortal>
   );
 }

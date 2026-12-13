@@ -2,7 +2,12 @@ import ExcelJS from 'exceljs';
 import { db, formatDisplayDate } from './db';
 import { shareOrDownloadFile } from './caseExporter';
 import type { RegisterStage } from './registerParser';
-import { computeCombinedStage, getEffectiveOfficer, isRecordForOfficer } from './registerSync';
+import {
+  computeCombinedStage,
+  CUSTOM_REGISTER_COL_PREFIX,
+  getEffectiveOfficer,
+  isRecordForOfficer,
+} from './registerSync';
 import type { FboShop, InspectionRecord, StoredFile } from './types';
 
 export const OFFICIAL_REGISTER_HEADERS = [
@@ -40,6 +45,7 @@ export interface OfficialRegisterExportRow {
     string, string, string, string, string, string,
     string, string, string, string, string, string
   ];
+  customCells: string[];
 }
 
 export function formatDotDate(iso?: string): string {
@@ -55,6 +61,7 @@ export function buildOfficialRegisterPreviewRows(params: {
   scope: 'my' | 'all';
   statusFilter: 'all' | 'pending' | 'completed';
   activeOfficer?: string;
+  customColumns?: string[];
 }): OfficialRegisterExportRow[] {
   const shopMap = new Map(params.shops.map((s) => [s.id, s]));
   const filesByShop = new Map<string, number>();
@@ -133,6 +140,10 @@ export function buildOfficialRegisterPreviewRows(params: {
       isClosed ? 'Yes' : '',
     ];
 
+    const customCells = (params.customColumns || []).map(
+      (col) => raw[`${CUSTOM_REGISTER_COL_PREFIX}${col}`] || ''
+    );
+
     mapped.push({
       inspection: ins,
       shop,
@@ -143,6 +154,7 @@ export function buildOfficialRegisterPreviewRows(params: {
       effFso,
       origFso,
       cells,
+      customCells,
     });
   }
 
@@ -752,22 +764,26 @@ export async function buildExactFormatCombinedRegisterBlob(params: {
   scope: 'my' | 'all';
   statusFilter: 'all' | 'pending' | 'completed';
   activeOfficer?: string;
+  customColumns?: string[];
 }): Promise<{ blob: Blob; fileName: string }> {
   const wb = new ExcelJS.Workbook();
   wb.creator = params.activeOfficer || 'Maharashtra FDA FSO Assistant';
   wb.created = new Date();
 
+  const extraCols = params.customColumns || [];
+  const allHeaders = [...OFFICIAL_REGISTER_HEADERS, ...extraCols];
+
   const ws = wb.addWorksheet('Sheet2');
   const widths = [8, 15, 14, 46, 18, 16, 16, 22, 18, 28, 14, 16, 16, 18, 12, 12, 30, 15];
-  ws.columns = OFFICIAL_REGISTER_HEADERS.map((header, idx) => ({
+  ws.columns = allHeaders.map((header, idx) => ({
     header,
     key: `c${idx}`,
-    width: widths[idx] || 18,
+    width: widths[idx] || 22,
   }));
   styleHeaderRow(ws.getRow(1));
 
   for (const r of params.rows) {
-    ws.addRow(r.cells);
+    ws.addRow([...r.cells, ...(r.customCells || [])]);
   }
   applyThinBorders(ws);
   ws.views = [{ state: 'frozen', ySplit: 1 }];
@@ -793,6 +809,7 @@ export async function exportExactFormatCombinedRegister(params: {
   scope: 'my' | 'all';
   statusFilter: 'all' | 'pending' | 'completed';
   activeOfficer?: string;
+  customColumns?: string[];
 }): Promise<'shared' | 'downloaded'> {
   const { blob, fileName } = await buildExactFormatCombinedRegisterBlob(params);
   return shareOrDownloadFile(blob, fileName, 'Official 18-Col Improvement Register');

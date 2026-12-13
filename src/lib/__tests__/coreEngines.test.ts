@@ -35,7 +35,12 @@ import {
   parseRegisterDateCell,
   streamParseXlsxWorkbook,
 } from '@/lib/registerParser';
-import { computeCombinedStage, isRecordForOfficer } from '@/lib/registerSync';
+import {
+  collectCustomRegisterColumns,
+  computeCombinedStage,
+  CUSTOM_REGISTER_COL_PREFIX,
+  isRecordForOfficer,
+} from '@/lib/registerSync';
 import {
   convertRomanTextToMarathi,
   convertWordBeforeCursor,
@@ -738,5 +743,46 @@ describe('registerParser & officer tagging workflow', () => {
     expect(exportedRows[2][2]).toBe('10.12.2026');
     expect(exportedRows[3][1]).toBe('A.S.Jadhav');
     expect(exportedRows[3][6]).toBe('11.12.2026');
+
+    // Extra custom columns (Columns S, T...) round-trip cleanly alongside the 18 official columns
+    const withCustomIns: InspectionRecord[] = [
+      {
+        ...inspections[0],
+        extraFields: {
+          [`${CUSTOM_REGISTER_COL_PREFIX}Fine Rs`]: '5000',
+          [`${CUSTOM_REGISTER_COL_PREFIX}Sample Ref`]: 'PNQ-88',
+        },
+      },
+      inspections[1],
+    ];
+    const extraCols = collectCustomRegisterColumns(
+      { customRegisterColumns: ['Fine Rs'] },
+      withCustomIns
+    );
+    expect(extraCols).toEqual(['Fine Rs', 'Sample Ref']);
+
+    const customRows = buildOfficialRegisterPreviewRows({
+      shops,
+      inspections: withCustomIns,
+      files: [],
+      scope: 'all',
+      statusFilter: 'all',
+      activeOfficer: 'S.P.Patil',
+      customColumns: extraCols,
+    });
+    expect(customRows[0].customCells).toEqual(['5000', 'PNQ-88']);
+    expect(customRows[1].customCells).toEqual(['', '']);
+
+    const customExport = await buildExactFormatCombinedRegisterBlob({
+      rows: customRows,
+      scope: 'all',
+      statusFilter: 'all',
+      activeOfficer: 'S.P.Patil',
+      customColumns: extraCols,
+    });
+    const parsedCustom = await streamParseXlsxWorkbook(await customExport.blob.arrayBuffer());
+    expect(parsedCustom[0].rows[0]).toEqual([...OFFICIAL_REGISTER_HEADERS, 'Fine Rs', 'Sample Ref']);
+    expect(parsedCustom[0].rows[1][18]).toBe('5000');
+    expect(parsedCustom[0].rows[1][19]).toBe('PNQ-88');
   });
 });

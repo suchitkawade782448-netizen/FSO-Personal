@@ -3,13 +3,16 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Columns3,
   Download,
   FileSpreadsheet,
   Pencil,
+  Plus,
   Search,
   X,
 } from 'lucide-react';
 import RegisterRowEditorModal from '@/components/field/RegisterRowEditorModal';
+import ModalPortal from '@/components/ui/ModalPortal';
 import {
   buildOfficialRegisterPreviewRows,
   exportCombinedRegisterWorkbook,
@@ -17,7 +20,13 @@ import {
   OFFICIAL_REGISTER_HEADERS,
   type OfficialRegisterExportRow,
 } from '@/lib/excelEngine';
-import { collectKnownOfficerNames } from '@/lib/registerSync';
+import {
+  addCustomRegisterColumn,
+  collectCustomRegisterColumns,
+  collectKnownOfficerNames,
+  removeCustomRegisterColumn,
+  updateCustomRegisterCell,
+} from '@/lib/registerSync';
 import type { FboShop, InspectionRecord, OfficerProfile, StoredFile } from '@/lib/types';
 
 interface CombinedReportPreviewModalProps {
@@ -44,7 +53,19 @@ export default function CombinedReportPreviewModal({
   const [search, setSearch] = useState('');
   const [downloading, setDownloading] = useState<'exact' | 'summary' | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [editingRow, setEditingRow] = useState<OfficialRegisterExportRow | null>(null);
+  const [rowModal, setRowModal] = useState<
+    | { mode: 'new' }
+    | { mode: 'edit'; row: OfficialRegisterExportRow }
+    | null
+  >(null);
+  const [showAddColumnBar, setShowAddColumnBar] = useState(false);
+  const [newColumnTitle, setNewColumnTitle] = useState('');
+
+  const customColumns = useMemo(
+    () => collectCustomRegisterColumns(profile, inspections),
+    [profile, inspections]
+  );
+  const totalColCount = OFFICIAL_REGISTER_HEADERS.length + customColumns.length;
 
   const activeOfficer = (profile?.registerFsoName || profile?.name || '').trim();
   const knownOfficers = useMemo(
@@ -61,8 +82,9 @@ export default function CombinedReportPreviewModal({
         scope,
         statusFilter: 'all',
         activeOfficer,
+        customColumns,
       }),
-    [shops, inspections, files, scope, activeOfficer]
+    [shops, inspections, files, scope, activeOfficer, customColumns]
   );
 
   const completedCount = useMemo(() => allInScope.filter((r) => r.isCompleted).length, [allInScope]);
@@ -74,7 +96,11 @@ export default function CombinedReportPreviewModal({
       if (statusFilter === 'pending' && r.isCompleted) return false;
       if (statusFilter === 'completed' && !r.isCompleted) return false;
       if (!q) return true;
-      return r.cells.some((c) => c.toLowerCase().includes(q)) || r.sourceLabel.toLowerCase().includes(q);
+      return (
+        r.cells.some((c) => c.toLowerCase().includes(q)) ||
+        r.customCells.some((c) => c.toLowerCase().includes(q)) ||
+        r.sourceLabel.toLowerCase().includes(q)
+      );
     });
   }, [allInScope, statusFilter, search]);
 
@@ -87,15 +113,31 @@ export default function CombinedReportPreviewModal({
         scope,
         statusFilter,
         activeOfficer,
+        customColumns,
       });
       setStatusMsg(
         mode === 'shared'
-          ? `Shared exact 18-column Excel (${filteredRows.length} rows)!`
-          : `Downloaded exact 18-column Excel (${filteredRows.length} rows matching your uploaded format)!`
+          ? `Shared ${totalColCount}-column Excel (${filteredRows.length} rows)!`
+          : `Downloaded ${totalColCount}-column Excel (${filteredRows.length} rows matching your register format)!`
       );
     } finally {
       setDownloading(null);
     }
+  }
+
+  async function handleAddColumn(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = newColumnTitle.trim();
+    if (!clean) return;
+    await addCustomRegisterColumn(clean);
+    setNewColumnTitle('');
+    setShowAddColumnBar(false);
+    setStatusMsg(`Added extra column "${clean}" — fill cells inline or via Edit, and it exports automatically.`);
+  }
+
+  async function handleRemoveColumn(col: string) {
+    await removeCustomRegisterColumn(col);
+    setStatusMsg(`Removed extra column "${col}". Official 18 columns A–R untouched.`);
   }
 
   async function handleDownloadFourTabSummary() {
@@ -112,16 +154,21 @@ export default function CombinedReportPreviewModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-overlay flex items-center justify-center p-2 sm:p-4">
-      <div className="w-full max-w-6xl bg-surface rounded-2xl border border-line overflow-hidden flex flex-col max-h-[92dvh] shadow-2xl">
+    <ModalPortal
+      onClose={onClose}
+      zIndexClass="z-50"
+      alignClass="items-end sm:items-center justify-center p-0 sm:p-4"
+      ariaLabel="Combined Improvement Register Preview"
+    >
+      <div className="w-full max-w-6xl bg-surface rounded-t-2xl sm:rounded-2xl border border-line overflow-hidden flex flex-col max-h-[94dvh] sm:max-h-[92dvh] shadow-2xl">
         {/* Top Modal Header */}
-        <div className="px-4 py-3 border-b border-line-subtle bg-surface-muted flex flex-wrap items-start justify-between gap-2">
+        <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-line-subtle bg-surface-muted flex items-start justify-between gap-2 shrink-0">
           <div className="min-w-0">
-            <h3 className="text-sm sm:text-base font-bold text-ink flex items-center gap-2">
+            <h3 className="text-xs sm:text-base font-bold text-ink flex items-center gap-2">
               <FileSpreadsheet className="w-4 h-4 text-brand shrink-0" />
-              <span>Combined Improvement Register Preview (Exact 18-Col Format)</span>
+              <span className="truncate">Combined Improvement Register Preview ({totalColCount}-Col)</span>
             </h3>
-            <p className="text-[11px] text-ink-muted mt-0.5">
+            <p className="text-[11px] text-ink-muted mt-0.5 line-clamp-2">
               Combines Excel Register + Manual Visits + Uploaded PDFs/Word + Cases Assigned to You. Review any row or edit before downloading.
             </p>
           </div>
@@ -136,14 +183,14 @@ export default function CombinedReportPreviewModal({
         </div>
 
         {/* Scope, Status Filters & Download Controls */}
-        <div className="p-3 sm:px-4 border-b border-line-subtle space-y-2.5 text-xs bg-surface shrink-0">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="p-2.5 sm:p-3 sm:px-4 border-b border-line-subtle space-y-2 text-xs bg-surface shrink-0">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <div className="inline-flex p-0.5 rounded-xl bg-surface-muted border border-line-subtle">
                 <button
                   type="button"
                   onClick={() => setScope('my')}
-                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg font-semibold cursor-pointer text-[11px] sm:text-xs ${
                     scope === 'my' ? 'bg-brand text-brand-fg' : 'text-ink-secondary hover:text-ink'
                   }`}
                 >
@@ -152,7 +199,7 @@ export default function CombinedReportPreviewModal({
                 <button
                   type="button"
                   onClick={() => setScope('all')}
-                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg font-semibold cursor-pointer text-[11px] sm:text-xs ${
                     scope === 'all' ? 'bg-action-dark text-action-dark-fg' : 'text-ink-secondary hover:text-ink'
                   }`}
                 >
@@ -164,7 +211,7 @@ export default function CombinedReportPreviewModal({
                 <button
                   type="button"
                   onClick={() => setStatusFilter('all')}
-                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg font-semibold cursor-pointer text-[11px] sm:text-xs ${
                     statusFilter === 'all' ? 'bg-surface text-ink shadow-xs' : 'text-ink-secondary'
                   }`}
                 >
@@ -173,7 +220,7 @@ export default function CombinedReportPreviewModal({
                 <button
                   type="button"
                   onClick={() => setStatusFilter('pending')}
-                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg font-semibold cursor-pointer text-[11px] sm:text-xs ${
                     statusFilter === 'pending' ? 'bg-warning-bg text-warning-ink' : 'text-ink-secondary'
                   }`}
                 >
@@ -182,7 +229,7 @@ export default function CombinedReportPreviewModal({
                 <button
                   type="button"
                   onClick={() => setStatusFilter('completed')}
-                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg font-semibold cursor-pointer text-[11px] sm:text-xs ${
                     statusFilter === 'completed' ? 'bg-success-bg text-success-ink' : 'text-ink-secondary'
                   }`}
                 >
@@ -191,38 +238,98 @@ export default function CombinedReportPreviewModal({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-1.5 sm:gap-2">
+              <div className="relative w-full sm:w-44">
                 <Search className="w-3.5 h-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Filter firm, licence, FSO..."
-                  className="pl-8 pr-2.5 py-1.5 rounded-xl border border-line bg-surface-muted text-ink text-xs w-44 sm:w-56"
+                  className="w-full pl-8 pr-2.5 py-1.5 rounded-xl border border-line bg-surface-muted text-ink text-xs"
                 />
               </div>
-              <button
-                type="button"
-                disabled={downloading !== null || filteredRows.length === 0}
-                onClick={handleDownloadExact}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                {downloading === 'exact' ? 'Preparing...' : `Download Exact 18-Col Excel (${filteredRows.length})`}
-              </button>
-              <button
-                type="button"
-                disabled={downloading !== null || inspections.length === 0}
-                onClick={handleDownloadFourTabSummary}
-                title="Download 4-tab summary workbook (Summary + Pending + Completed + Officer Tags)"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover disabled:opacity-50 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                {downloading === 'summary' ? 'Building...' : '4-Tab Summary (.xlsx)'}
-              </button>
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setRowModal({ mode: 'new' })}
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer text-[11px] sm:text-xs"
+                  title="Add a new FBO / inspection row directly in this report"
+                >
+                  <Plus className="w-3.5 h-3.5 text-brand" />
+                  Add Row
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddColumnBar((prev) => !prev)}
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer text-[11px] sm:text-xs"
+                  title="Add an extra custom column to this register & Excel export"
+                >
+                  <Columns3 className="w-3.5 h-3.5 text-brand" />
+                  Add Column
+                </button>
+                <button
+                  type="button"
+                  disabled={downloading !== null || filteredRows.length === 0}
+                  onClick={handleDownloadExact}
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-xl font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer text-[11px] sm:text-xs"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {downloading === 'exact'
+                      ? 'Preparing...'
+                      : `${totalColCount}-Col Excel (${filteredRows.length})`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={downloading !== null || inspections.length === 0}
+                  onClick={handleDownloadFourTabSummary}
+                  title="Download 4-tab summary workbook (Summary + Pending + Completed + Officer Tags)"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover disabled:opacity-50 cursor-pointer text-[11px] sm:text-xs"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {downloading === 'summary' ? 'Building...' : '4-Tab Summary'}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
+
+          {showAddColumnBar && (
+            <form
+              onSubmit={handleAddColumn}
+              className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-brand-soft/45 border border-brand-border"
+            >
+              <Columns3 className="w-4 h-4 text-brand shrink-0" />
+              <input
+                type="text"
+                autoFocus
+                required
+                value={newColumnTitle}
+                onChange={(e) => setNewColumnTitle(e.target.value)}
+                placeholder="New Column Name (e.g., Sample Code, Penalty ₹, DO Priority)..."
+                className="flex-1 min-w-[210px] px-3 py-1.5 rounded-lg border border-line bg-surface text-ink text-xs focus:outline-none focus:border-brand"
+              />
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-lg bg-brand text-brand-fg font-semibold text-xs hover:bg-brand-hover cursor-pointer"
+              >
+                + Add Column
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddColumnBar(false);
+                  setNewColumnTitle('');
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-line bg-surface text-ink-secondary text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+            </form>
+          )}
 
           {statusMsg && (
             <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-success-bg border border-success-border text-success-ink text-xs">
@@ -232,8 +339,8 @@ export default function CombinedReportPreviewModal({
           )}
         </div>
 
-        {/* Exact 18-Column Table Preview */}
-        <div className="flex-1 min-h-0 overflow-auto pane-scroll overscroll-contain bg-canvas/40">
+        {/* Exact Column Table Preview */}
+        <div className="flex-1 min-h-[200px] overflow-auto pane-scroll overscroll-contain bg-canvas/40">
           {filteredRows.length === 0 ? (
             <div className="p-10 text-center text-xs text-ink-muted">
               No records match this filter yet. Import your Excel register, log visits manually, or upload inspection PDFs first.
@@ -246,6 +353,25 @@ export default function CombinedReportPreviewModal({
                   {OFFICIAL_REGISTER_HEADERS.map((hdr, idx) => (
                     <th key={idx} className="p-2 border border-line-subtle text-left whitespace-nowrap">
                       {hdr}
+                    </th>
+                  ))}
+                  {customColumns.map((col) => (
+                    <th
+                      key={`custom-hdr-${col}`}
+                      className="p-2 border border-line-subtle text-left whitespace-nowrap bg-brand/90 text-brand-fg"
+                    >
+                      <div className="inline-flex items-center gap-1.5">
+                        <span>{col}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveColumn(col)}
+                          title={`Remove custom column "${col}"`}
+                          aria-label={`Remove custom column ${col}`}
+                          className="p-0.5 rounded hover:bg-black/20 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
                     </th>
                   ))}
                 </tr>
@@ -262,7 +388,7 @@ export default function CombinedReportPreviewModal({
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => setEditingRow(row)}
+                          onClick={() => setRowModal({ mode: 'edit', row })}
                           title="Edit row inline before downloading"
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-line bg-surface-muted text-ink hover:border-brand cursor-pointer text-[10px] font-semibold"
                         >
@@ -293,6 +419,31 @@ export default function CombinedReportPreviewModal({
                         {cell}
                       </td>
                     ))}
+                    {customColumns.map((col, ccIdx) => {
+                      const val = row.customCells[ccIdx] || '';
+                      return (
+                        <td key={`custom-cell-${col}`} className="p-1 border border-line-subtle align-top min-w-[140px]">
+                          <input
+                            key={`${row.inspection.id}:${col}:${val}`}
+                            type="text"
+                            defaultValue={val}
+                            placeholder="Type..."
+                            onBlur={(e) => {
+                              const next = e.currentTarget.value;
+                              if (next !== val) {
+                                void updateCustomRegisterCell(row.inspection.id, col, next);
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            className="w-full px-1.5 py-1 rounded border border-transparent hover:border-line focus:border-brand focus:bg-surface bg-transparent text-[11px] text-ink focus:outline-none"
+                          />
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>
@@ -301,9 +452,10 @@ export default function CombinedReportPreviewModal({
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-2.5 border-t border-line-subtle bg-surface-muted flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted shrink-0">
+        <div className="px-3 sm:px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-line-subtle bg-surface-muted flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted shrink-0">
           <span>
-            Showing <strong>{filteredRows.length}</strong> row(s) · Format matches your uploaded Excel (<strong>Columns A–R, DD.MM.YYYY, single sheet</strong>).
+            Showing <strong>{filteredRows.length}</strong> row(s) · Format: <strong>18 Official Cols (A–R)</strong>
+            {customColumns.length > 0 ? ` + ${customColumns.length} Custom Col(s)` : ''} · <strong>DD.MM.YYYY, single sheet</strong>.
           </span>
           <button
             type="button"
@@ -315,19 +467,20 @@ export default function CombinedReportPreviewModal({
         </div>
       </div>
 
-      {editingRow && (
+      {rowModal && (
         <RegisterRowEditorModal
-          existingInspection={editingRow.inspection}
-          existingShop={editingRow.shop}
+          existingInspection={rowModal.mode === 'edit' ? rowModal.row.inspection : undefined}
+          existingShop={rowModal.mode === 'edit' ? rowModal.row.shop : undefined}
           myOfficerName={activeOfficer}
           knownOfficers={knownOfficers}
-          onClose={() => setEditingRow(null)}
+          customColumns={customColumns}
+          onClose={() => setRowModal(null)}
           onSaved={(msg) => {
-            setEditingRow(null);
+            setRowModal(null);
             setStatusMsg(msg);
           }}
         />
       )}
-    </div>
+    </ModalPortal>
   );
 }

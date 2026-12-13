@@ -605,6 +605,120 @@ export interface FullRegisterEntryInput {
   appealStatus?: string;
   finalRemark?: string;
   closedOnFoscos?: boolean;
+  customValues?: Record<string, string>;
+}
+
+export const CUSTOM_REGISTER_COL_PREFIX = 'customCol:';
+
+export function collectCustomRegisterColumns(
+  profile?: { customRegisterColumns?: string[] },
+  inspections: InspectionRecord[] = []
+): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const raw of profile?.customRegisterColumns || []) {
+    const clean = raw.trim();
+    if (clean && !seen.has(clean.toLowerCase())) {
+      seen.add(clean.toLowerCase());
+      ordered.push(clean);
+    }
+  }
+  for (const ins of inspections) {
+    const extra = ins.extraFields || {};
+    for (const key of Object.keys(extra)) {
+      if (!key.startsWith(CUSTOM_REGISTER_COL_PREFIX)) continue;
+      const col = key.slice(CUSTOM_REGISTER_COL_PREFIX.length).trim();
+      if (col && !seen.has(col.toLowerCase())) {
+        seen.add(col.toLowerCase());
+        ordered.push(col);
+      }
+    }
+  }
+  return ordered;
+}
+
+export async function addCustomRegisterColumn(columnTitle: string): Promise<string[]> {
+  const clean = columnTitle.trim();
+  if (!clean) return [];
+  const profile = (await db.profile.get('default')) || {
+    id: 'default',
+    name: '',
+    designation: 'Food Safety Officer',
+    fsoCode: '',
+    talukaWard: '',
+    district: '',
+    officeAddress: 'Office of Assistant Commissioner (Food), FDA Maharashtra',
+    defaultNoticeDays: 14,
+    defaultReinspectDays: 5,
+    updatedAt: Date.now(),
+  };
+  const current = profile.customRegisterColumns || [];
+  if (current.some((c) => c.trim().toLowerCase() === clean.toLowerCase())) {
+    return current;
+  }
+  const next = [...current, clean];
+  await db.profile.put({ ...profile, customRegisterColumns: next, updatedAt: Date.now() });
+  return next;
+}
+
+export async function removeCustomRegisterColumn(columnTitle: string): Promise<string[]> {
+  const target = columnTitle.trim().toLowerCase();
+  const profile = await db.profile.get('default');
+  const next = (profile?.customRegisterColumns || []).filter(
+    (c) => c.trim().toLowerCase() !== target
+  );
+  if (profile) {
+    await db.profile.update('default', { customRegisterColumns: next, updatedAt: Date.now() });
+  }
+  const allIns = await db.inspections.toArray();
+  const toPatch = allIns.filter((ins) => {
+    const extra = ins.extraFields || {};
+    return Object.keys(extra).some(
+      (k) =>
+        k.startsWith(CUSTOM_REGISTER_COL_PREFIX) &&
+        k.slice(CUSTOM_REGISTER_COL_PREFIX.length).trim().toLowerCase() === target
+    );
+  });
+  if (toPatch.length > 0) {
+    await db.transaction('rw', db.inspections, async () => {
+      for (const ins of toPatch) {
+        const nextExtra = { ...(ins.extraFields || {}) };
+        for (const k of Object.keys(nextExtra)) {
+          if (
+            k.startsWith(CUSTOM_REGISTER_COL_PREFIX) &&
+            k.slice(CUSTOM_REGISTER_COL_PREFIX.length).trim().toLowerCase() === target
+          ) {
+            delete nextExtra[k];
+          }
+        }
+        await db.inspections.update(ins.id, { extraFields: nextExtra, updatedAt: Date.now() });
+      }
+    });
+  }
+  return next;
+}
+
+export async function updateCustomRegisterCell(
+  inspectionId: string,
+  columnTitle: string,
+  value: string
+): Promise<void> {
+  const existing = await db.inspections.get(inspectionId);
+  if (!existing) return;
+  const cleanCol = columnTitle.trim();
+  if (!cleanCol) return;
+  const nextExtra = { ...(existing.extraFields || {}) };
+  const key = `${CUSTOM_REGISTER_COL_PREFIX}${cleanCol}`;
+  const trimmedVal = value.trim();
+  if (trimmedVal) {
+    nextExtra[key] = trimmedVal;
+  } else {
+    delete nextExtra[key];
+  }
+  await db.inspections.update(inspectionId, {
+    extraFields: nextExtra,
+    updatedAt: Date.now(),
+  });
 }
 
 export async function saveFullRegisterEntry(input: FullRegisterEntryInput): Promise<{ shopId: string; inspectionId: string }> {
@@ -678,22 +792,35 @@ export async function saveFullRegisterEntry(input: FullRegisterEntryInput): Prom
       finalRemark: input.finalRemark?.trim() || undefined,
       closedOnFoscos: Boolean(input.closedOnFoscos),
       reinspectionResult: input.closedOnFoscos ? 'complied' : existingIns?.reinspectionResult,
-      extraFields: {
-        ...(existingIns?.extraFields || {}),
-        rawFirmAndAddress: `${cleanName}${input.ownerName.trim() ? `, ${input.ownerName.trim()}` : ''}\n${input.address.trim() || input.wardArea.trim()}`.trim(),
-        rawNoticeOffline: '',
-        rawNoticeOnline: '',
-        rawReply: '',
-        rawFollowup: '',
-        rawFollowupRec: input.followupRecommendation?.trim() || '',
-        rawHearingDate: '',
-        rawHearingOrder: input.hearingOrder?.trim() || '',
-        rawPostInspection: input.postInspectionDate?.trim() || '',
-        rawPostRec: input.postRecommendation?.trim() || '',
-        rawSuspension: input.suspensionStatus?.trim() || '',
-        rawAppeal: input.appealStatus?.trim() || '',
-        rawRemark: input.finalRemark?.trim() || '',
-      },
+      extraFields: (() => {
+        const merged: Record<string, string> = {
+          ...(existingIns?.extraFields || {}),
+          rawFirmAndAddress: `${cleanName}${input.ownerName.trim() ? `, ${input.ownerName.trim()}` : ''}\n${input.address.trim() || input.wardArea.trim()}`.trim(),
+          rawNoticeOffline: '',
+          rawNoticeOnline: '',
+          rawReply: '',
+          rawFollowup: '',
+          rawFollowupRec: input.followupRecommendation?.trim() || '',
+          rawHearingDate: '',
+          rawHearingOrder: input.hearingOrder?.trim() || '',
+          rawPostInspection: input.postInspectionDate?.trim() || '',
+          rawPostRec: input.postRecommendation?.trim() || '',
+          rawSuspension: input.suspensionStatus?.trim() || '',
+          rawAppeal: input.appealStatus?.trim() || '',
+          rawRemark: input.finalRemark?.trim() || '',
+        };
+        if (input.customValues) {
+          for (const [col, val] of Object.entries(input.customValues)) {
+            const k = `${CUSTOM_REGISTER_COL_PREFIX}${col.trim()}`;
+            if (val.trim()) {
+              merged[k] = val.trim();
+            } else {
+              delete merged[k];
+            }
+          }
+        }
+        return merged;
+      })(),
       createdAt: existingIns?.createdAt || now,
       updatedAt: now,
     };

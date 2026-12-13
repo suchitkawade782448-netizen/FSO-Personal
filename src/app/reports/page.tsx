@@ -34,6 +34,7 @@ import {
 import FilePreviewModal from '@/components/field/FilePreviewModal';
 import ImprovementRegisterPanel from '@/components/field/ImprovementRegisterPanel';
 import RegisterImportModal from '@/components/field/RegisterImportModal';
+import ModalPortal from '@/components/ui/ModalPortal';
 import { useWorkspaceDrafts, type ReportsTab } from '@/context/WorkspaceContext';
 import { db, formatBytes, formatDisplayDate, getStorageSummary, todayISO } from '@/lib/db';
 import {
@@ -1034,10 +1035,18 @@ function ReportsAndBackupInner() {
       </div>
 
       {passwordModalMode && (
-        <div className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <ModalPortal
+          onClose={() => {
+            setPasswordModalMode(null);
+            setPendingRestoreFile(null);
+            setBackupPassword('');
+          }}
+          zIndexClass="z-50"
+          ariaLabel="Backup Password"
+        >
           <form
             onSubmit={handleSubmitBackupPassword}
-            className="w-full sm:max-w-sm bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3 max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain"
+            className="w-full sm:max-w-sm bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3 max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-line-subtle pb-2">
               <div className="flex items-center gap-2">
@@ -1104,7 +1113,7 @@ function ReportsAndBackupInner() {
               </button>
             </div>
           </form>
-        </div>
+        </ModalPortal>
       )}
 
       {previewFile && (

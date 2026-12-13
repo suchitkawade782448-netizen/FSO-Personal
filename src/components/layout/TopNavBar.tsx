@@ -8,8 +8,6 @@ import {
   Lock,
   Menu,
   Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
   Sun,
   UserCircle2,
   Wifi,
@@ -30,8 +28,6 @@ interface TopNavBarProps {
   isOnline: boolean;
   theme: 'light' | 'dark';
   pinEnabled: boolean;
-  sidebarCollapsed: boolean;
-  onToggleSidebar: () => void;
   onToggleTheme: () => void;
   onLockNow: () => void;
   onOpenProfile: () => void;
@@ -61,8 +57,6 @@ export default function TopNavBar({
   isOnline,
   theme,
   pinEnabled,
-  sidebarCollapsed,
-  onToggleSidebar,
   onToggleTheme,
   onLockNow,
   onOpenProfile,
@@ -98,16 +92,6 @@ export default function TopNavBar({
             className="lg:hidden p-1.5 rounded-lg bg-surface-muted text-ink border border-line hover:opacity-85 active:scale-95 transition-transform cursor-pointer shrink-0"
           >
             <Menu className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            aria-label={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
-            title={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
-            className="hidden lg:inline-flex p-1.5 rounded-lg bg-surface-muted text-ink border border-line hover:opacity-85 active:scale-95 transition-transform cursor-pointer shrink-0"
-          >
-            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           </button>
 
           {/* Left: Compact App Brand */}
