@@ -60,7 +60,7 @@ body {
   color: var(--text-primary);
   font-family: var(--font-family-sans);
   -webkit-tap-highlight-color: transparent;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 [data-theme="dark"] select option {
