@@ -226,6 +226,15 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     window.dispatchEvent(new Event('fso-pin-change'));
   }
 
+  async function handleSignOut() {
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    window.location.href = '/login';
+  }
+
+  if (pathname === '/login') {
+    return <div className="fso-mesh-bg min-h-[100dvh] text-ink">{children}</div>;
+  }
+
   return (
     <div
       id="app-shell"
@@ -399,7 +408,14 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                 Local Vault: <strong className="text-ink">{files.length} files</strong>
                 {persisted ? ' · Persistent storage active' : ''}
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="px-3 py-2 rounded-lg text-xs font-semibold border border-danger-border bg-danger-bg text-danger-ink hover:opacity-90 cursor-pointer"
+                >
+                  Sign Out
+                </button>
                 <button
                   type="button"
                   onClick={() => setProfileModalOpen(false)}
