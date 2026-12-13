@@ -1,0 +1,155 @@
+{
+  "version": "1.0.0",
+  "statutoryDeadlines": {
+    "sampleDispatchWorkingDays": 1,
+    "improvementNoticeMinDays": 14,
+    "reinspectionAfterAnswersDays": 5,
+    "foodAnalystReportDays": 14,
+    "doScrutinyDays": 14,
+    "rflAppealDays": 30,
+    "sec77LimitationDays": 365
+  },
+  "fboCategories": [
+    "Petty / Street Food (Reg)",
+    "Milk & Dairy",
+    "Sweets / Bakery / Namkeen",
+    "Hotel / Restaurant / Catering",
+    "Kirana / Retail / Wholesale",
+    "General Manufacturing / Packaging",
+    "Slaughterhouse / Meat / Fish",
+    "Packaged Drinking Water / Beverages",
+    "Transport / Cold Storage"
+  ],
+  "docCategories": [
+    { "id": "portal_inspection", "label": "Portal Inspection PDF (FoSCoRIS)", "labelMr": "पोर्टल तपासणी अहवाल" },
+    { "id": "notice_sec32", "label": "Improvement Notice (Sec 32)", "labelMr": "सुधारणा नोटीस (कलम ३२)" },
+    { "id": "fbo_answers", "label": "FBO Notice Answers / Reply", "labelMr": "व्यावसायिकाचे उत्तर / पूर्तता अहवाल" },
+    { "id": "form_va", "label": "Form V-A (Sample Notice)", "labelMr": "नमुना V-A (नोटीस)" },
+    { "id": "form_vi", "label": "Form VI (Lab Memorandum)", "labelMr": "नमुना VI (प्रयोगशाळा पत्र)" },
+    { "id": "lab_report", "label": "Food Analyst Report (Form VII)", "labelMr": "अन्न विश्लेषक अहवाल" },
+    { "id": "panchnama", "label": "Panchnama", "labelMr": "पंचनामा" },
+    { "id": "seizure_memo", "label": "Seizure / Destruction Memo", "labelMr": "जप्ती / नष्ट मेमो" },
+    { "id": "purchase_bill", "label": "Sample Purchase Bill / Voucher", "labelMr": "नमुना खरेदी पावती" },
+    { "id": "dispatch_slip", "label": "Dispatch / Speed Post Slip", "labelMr": "रवानगी पावती" },
+    { "id": "photo", "label": "Field / Evidence Photo", "labelMr": "स्थळ छायाचित्र" },
+    { "id": "excel_register", "label": "Excel Sheet / Register", "labelMr": "एक्सेल नोंदवही" },
+    { "id": "other", "label": "Other Office Document", "labelMr": "इतर दस्तऐवज" }
+  ],
+  "minSampleQuantities": [
+    { "food": "Milk", "quantity": "500 ml", "notes": "Mix thoroughly before dividing into 4 equal parts" },
+    { "food": "Milk Powder / Infant Milk Food", "quantity": "250 g (or 4 x 250g packed)", "notes": "Keep dry, airtight seal" },
+    { "food": "Paneer / Khoa / Chhena / Sweets", "quantity": "250 g", "notes": "Add permitted preservative (Formalin) if liquid/semi-solid dairy per rules" },
+    { "food": "Ghee / Butter / Edible Oils / Fats", "quantity": "250 g / 250 ml", "notes": "Homogenize/melt gently if solidified without overheating" },
+    { "food": "Whole / Ground Spices", "quantity": "200 g", "notes": "Keep moisture-proof" },
+    { "food": "Cereals / Pulses / Atta / Maida", "quantity": "500 g", "notes": "Representative sample from lot" },
+    { "food": "Tea / Coffee", "quantity": "200 g", "notes": "Airtight container" },
+    { "food": "Packaged Drinking Water / Mineral Water", "quantity": "3000 ml (min 3 x 1L sealed bottles)", "notes": "Prefer intact sealed retail packs" },
+    { "food": "Carbonated Water / Soft Drinks / Juices", "quantity": "600 ml", "notes": "Sealed bottles preferred" }
+  ],
+  "commonDefectPhrases": [
+    {
+      "id": "def-lic",
+      "label": "FSSAI License Not Displayed",
+      "en": "FSSAI License / Registration Certificate was not displayed at a prominent place in the premises.",
+      "mr": "अन्न सुरक्षा व मानदे कायदा अंतर्गत परवाना / नोंदणी प्रमाणपत्र दर्शनी भागात लावलेले आढळून आले नाही."
+    },
+    {
+      "id": "def-hyg",
+      "label": "Unhygienic Kitchen / Preparation Area",
+      "en": "Preparation and storage area was found unhygienic with dirty floors, open drains, and lack of pest control.",
+      "mr": "अन्न पदार्थ तयार करण्याची व साठवणुकीची जागा अस्वच्छ असून फरशीवर घाण, उघडी गटारे व कीटक नियंत्रणाचा अभाव आढळून आला."
+    },
+    {
+      "id": "def-exp",
+      "label": "Expired / Unlabeled Food Stock",
+      "en": "Expired and unlabeled food packages without manufacturing date, expiry date, or batch number were found stored for sale.",
+      "mr": "विक्रीसाठी ठेवलेल्या अन्न पदार्थांच्या पाकिटांवर उत्पादनाची तारीख, मुदतबाह्य तारीख व बॅच क्रमांक नमूद केलेला नाही / मुदतबाह्य साठा आढळून आला."
+    },
+    {
+      "id": "def-med",
+      "label": "Missing Medical / FoSTaC / Water Test",
+      "en": "Food handlers' medical fitness certificates, water potability test report, and FoSTaC training records were not maintained.",
+      "mr": "अन्न हाताळणाऱ्या कर्मचाऱ्यांचे वैद्यकीय तपासणी प्रमाणपत्र, पाणी तपासणी अहवाल व FoSTaC प्रशिक्षण नोंदी उपलब्ध आढळल्या नाहीत."
+    }
+  ],
+  "fssActPenalties": [
+    {
+      "section": "Sec 32(3)",
+      "offence": "Failure to comply with Improvement Notice",
+      "forum": "DO (Designated Officer)",
+      "maxPenalty": "License Suspension or Cancellation"
+    },
+    {
+      "section": "Sec 50",
+      "offence": "Selling food not of nature / substance / quality demanded",
+      "forum": "AO (Adjudicating Officer)",
+      "maxPenalty": "Up to ₹5 Lakh (₹25k for petty)"
+    },
+    {
+      "section": "Sec 51",
+      "offence": "Sub-standard food (failed quality norms)",
+      "forum": "AO (Sec 68)",
+      "maxPenalty": "Up to ₹5 Lakh"
+    },
+    {
+      "section": "Sec 52",
+      "offence": "Misbranded food / defective label",
+      "forum": "AO (Sec 68)",
+      "maxPenalty": "Up to ₹3 Lakh"
+    },
+    {
+      "section": "Sec 53",
+      "offence": "Misleading advertisement / false claims",
+      "forum": "AO (Sec 68)",
+      "maxPenalty": "Up to ₹10 Lakh"
+    },
+    {
+      "section": "Sec 54",
+      "offence": "Food containing extraneous matter",
+      "forum": "AO (Sec 68)",
+      "maxPenalty": "Up to ₹1 Lakh"
+    },
+    {
+      "section": "Sec 55",
+      "offence": "Failure to comply with FSO directions",
+      "forum": "AO (Sec 68)",
+      "maxPenalty": "Up to ₹2 Lakh"
+    },
+    {
+      "section": "Sec 56",
+      "offence": "Unhygienic or unsanitary processing / manufacture",
+      "forum": "AO (Sec 68)",
+      "maxPenalty": "Up to ₹1 Lakh"
+    },
+    {
+      "section": "Sec 58",
+      "offence": "General contravention with no separate penalty",
+      "forum": "AO (Sec 68)",
+      "maxPenalty": "Up to ₹2 Lakh"
+    },
+    {
+      "section": "Sec 59",
+      "offence": "Unsafe food (non-injury to grievous injury / death)",
+      "forum": "JMFC / Special Court",
+      "maxPenalty": "6 mos to Life Imprisonment + ₹1 Lakh to ₹10 Lakh"
+    },
+    {
+      "section": "Sec 61",
+      "offence": "False or misleading information during inspection",
+      "forum": "Court / DO Action",
+      "maxPenalty": "Up to 3 Months + Up to ₹2 Lakh"
+    },
+    {
+      "section": "Sec 63",
+      "offence": "Operating food business without FSSAI License",
+      "forum": "JMFC / AO (per amendment)",
+      "maxPenalty": "Up to ₹10 Lakh (up to 6 mos jail prior)"
+    },
+    {
+      "section": "Sec 77",
+      "offence": "Time limit for launching prosecution",
+      "forum": "Statutory Bar",
+      "maxPenalty": "1 Year from commission of offence (DO Commissioner ext. up to 3 yrs)"
+    }
+  ]
+}

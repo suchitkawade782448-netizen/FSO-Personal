@@ -1,0 +1,422 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import Docxtemplater from 'docxtemplater';
+import PizZip from 'pizzip';
+import { describe, expect, it } from 'vitest';
+import { buildOfflineFormattedDraft } from '@/lib/aiAgent';
+import {
+  BackupPasswordError,
+  decryptBytesWithPassword,
+  encryptBytesWithPassword,
+  sanitizeFolderSegment,
+} from '@/lib/backupEngine';
+import { buildDocPreviewModel, buildStandardDocxBlob, DOC_TYPE_DEFINITIONS } from '@/lib/docxEngine';
+import {
+  assemblePdfTextItems,
+  cleanDevanagariSpacing,
+  cleanExtractedShopName,
+  extractMetadataAndMatchShop,
+  extractReadableBinaryStrings,
+  guessDocCategory,
+  isExtractedPdfTextGarbled,
+  parseCsvRows,
+} from '@/lib/fileExtractor';
+import { createInitialWorkspaceDrafts } from '@/context/WorkspaceContext';
+import { getDriveServerSnapshot } from '@/lib/googleDriveSync';
+import {
+  convertRomanTextToMarathi,
+  convertWordBeforeCursor,
+  getMarathiWordSuggestions,
+  looksLikeLegacyMarathiAscii,
+  normalizeSearchText,
+  transliterateWordToMarathi,
+} from '@/lib/marathiTools';
+import { collectDueAlertsForNotification } from '@/lib/mobileNotifications';
+import { maskSensitiveText, unmaskSensitiveText } from '@/lib/piiMasker';
+import { buildDailyDigestText } from '@/lib/server/notificationSender';
+import type { FboShop, InspectionRecord, OfficerProfile, SampleRecord } from '@/lib/types';
+import { computeWorkflowGuidance } from '@/lib/workflowEngine';
+
+const SAMPLE_SHOPS: FboShop[] = [
+  {
+    id: 'shop_1',
+    shopName: 'Shri Ganesh Dairy & Sweets',
+    ownerName: 'Ramesh Patil',
+    fssaiNo: '11524001000412',
+    phone: '9822011223',
+    address: 'Shop 4, Market Road, Haveli',
+    wardArea: 'Market Road',
+    category: 'Milk & Dairy',
+    noticeStatus: 'notice_sent',
+    createdAt: 1000,
+    updatedAt: 1000,
+  },
+];
+
+const SAMPLE_PROFILE: OfficerProfile = {
+  id: 'default',
+  name: 'Priya Kulkarni',
+  designation: 'Food Safety Officer',
+  fsoCode: 'MH-PUN-04',
+  talukaWard: 'Haveli',
+  district: 'Pune',
+  officeAddress: 'FDA Pune',
+  defaultNoticeDays: 14,
+  defaultReinspectDays: 5,
+  updatedAt: 1000,
+};
+
+describe('piiMasker', () => {
+  it('masks and restores shop, owner, FSSAI license, and phone cleanly', () => {
+    const raw =
+      'Visited Shri Ganesh Dairy & Sweets (owner Ramesh Patil, FSSAI 11524001000412, phone 9822011223). Kitchen dirty.';
+    const { maskedText, replacements } = maskSensitiveText(raw, SAMPLE_SHOPS);
+
+    expect(maskedText).not.toContain('Shri Ganesh Dairy & Sweets');
+    expect(maskedText).not.toContain('Ramesh Patil');
+    expect(maskedText).not.toContain('11524001000412');
+    expect(maskedText).not.toContain('9822011223');
+    expect(replacements.length).toBeGreaterThanOrEqual(4);
+
+    const restored = unmaskSensitiveText(maskedText, replacements);
+    expect(restored).toBe(raw);
+  });
+});
+
+describe('fileExtractor', () => {
+  it('detects 14-digit FSSAI, FBO Name, Sample Code, Date, Category, and matches existing shop', () => {
+    const samplePdfText =
+      'FoSCoRIS Inspection Report Ref: INSP-2026/88 Date: 12/12/2026 License: 11524001000412 Sample Code: MH-PUN-101';
+    const { meta, matchedShopId } = extractMetadataAndMatchShop(
+      samplePdfText,
+      'inspection.pdf',
+      'application/pdf',
+      SAMPLE_SHOPS
+    );
+
+    expect(meta.fssaiNo).toBe('11524001000412');
+    expect(meta.sampleCode).toBe('MH-PUN-101');
+    expect(meta.detectedDate).toBe('2026-12-12');
+    expect(matchedShopId).toBe('shop_1');
+
+    const unseenShop = extractMetadataAndMatchShop(
+      'FBO License Number: 21526001000999\nFBO Name: Royal Mithai Center',
+      'notice.pdf',
+      'application/pdf',
+      SAMPLE_SHOPS
+    );
+    expect(unseenShop.matchedShopId).toBeNull();
+    expect(unseenShop.meta.shopNameGuess).toBe('Royal Mithai Center');
+    expect(unseenShop.meta.fssaiNo).toBe('21526001000999');
+
+    // Strip Marathi boilerplate suffix cleanly & prevent duplicate creation on 13-digit OCR typo
+    expect(cleanExtractedShopName('M/s Shreeji Super Market अन्न सुरक्षा परवाना क्र.: 11521003000071')).toBe(
+      'Shreeji Super Market'
+    );
+    const noisyExistingShop: FboShop = {
+      ...SAMPLE_SHOPS[0],
+      id: 'shop_shreeji',
+      shopName: 'Shreeji Super Market अन्न \uFFFDरक्षा परवाना क्र.: 11521003000071',
+      fssaiNo: '11521003000071',
+    };
+    const secondUpload = extractMetadataAndMatchShop(
+      'आस्थापनेचे नाव: M/s Shreeji Super Market अन्न सुरक्षा परवाना क्र.: 1521003000071',
+      'temp_log.pdf',
+      'application/pdf',
+      [noisyExistingShop]
+    );
+    expect(secondUpload.matchedShopId).toBe('shop_shreeji');
+  });
+
+  it('classifies Marathi and English document categories accurately', () => {
+    expect(guessDocCategory('सुधारणा नोटीस कलम ३२ Sec 32 Improvement Notice', 'notice.pdf', 'application/pdf')).toBe(
+      'notice_sec32'
+    );
+    expect(guessDocCategory('स्थळ पंचनामा', 'panch.pdf', 'application/pdf')).toBe('panchnama');
+    expect(guessDocCategory('Reply compliance report पूर्तता अहवाल', 'reply.pdf', 'application/pdf')).toBe(
+      'fbo_answers'
+    );
+    expect(
+      guessDocCategory('LIST OF ANNEXURES संलग्नक सूची Improvement Notice', 'annex.pdf', 'application/pdf')
+    ).toBe('annexure_list');
+    expect(
+      guessDocCategory('INTERNAL SELF-AUDIT CHECKLIST अंतर्गत स्व-लेखापरीक्षण', 'audit.pdf', 'application/pdf')
+    ).toBe('self_audit_checklist');
+    expect(
+      guessDocCategory('मासिक स्वच्छतेचे नियोजन व चेकलिस्ट', 'clean.pdf', 'application/pdf')
+    ).toBe('cleaning_checklist');
+    expect(
+      guessDocCategory('मासिक रेफ्रिजरेटर तापमान नोंद तक्ता (चेकलिस्ट)', 'temp.pdf', 'application/pdf')
+    ).toBe('temp_log_checklist');
+  });
+
+  it('parses quoted CSV rows correctly', () => {
+    const csv = 'Shop Name,FSSAI,Address\n"Sai Bakery, Main",21524002000819,"Ward C, Pune"';
+    const rows = parseCsvRows(csv);
+    expect(rows).toHaveLength(2);
+    expect(rows[1][0]).toBe('Sai Bakery, Main');
+    expect(rows[1][1]).toBe('21524002000819');
+  });
+
+  it('extracts ASCII and UTF-16LE strings from legacy binary buffers', () => {
+    const txt = 'FSSAI 11524001000412 Shri Ganesh Dairy';
+    const u16 = new Uint8Array(txt.length * 2 + 4);
+    for (let i = 0; i < txt.length; i++) {
+      u16[i * 2] = txt.charCodeAt(i);
+      u16[i * 2 + 1] = 0;
+    }
+    const extracted = extractReadableBinaryStrings(u16.buffer);
+    expect(extracted).toContain('11524001000412');
+    expect(extracted).toContain('Shri Ganesh Dairy');
+  });
+
+  it('assembles Marathi Devanagari glyph runs without breaking matras and detects garbled CMap text', () => {
+    const items = [
+      { str: 'प्', transform: [10, 0, 0, 10, 10, 700], width: 6 },
+      { str: 'र', transform: [10, 0, 0, 10, 16, 700], width: 5 },
+      { str: 'ति', transform: [10, 0, 0, 10, 21, 700], width: 7 },
+      { str: ',', transform: [10, 0, 0, 10, 28, 700], width: 2 },
+      { str: 'सु', transform: [10, 0, 0, 10, 38, 700], width: 6 },
+      { str: 'ध', transform: [10, 0, 0, 10, 44, 700], width: 5 },
+      { str: 'ा', transform: [10, 0, 0, 10, 49, 700], width: 2 },
+      { str: 'र', transform: [10, 0, 0, 10, 51, 700], width: 4 },
+      { str: 'ण', transform: [10, 0, 0, 10, 55, 700], width: 5 },
+      { str: 'ा', transform: [10, 0, 0, 10, 60, 700], width: 2 },
+    ];
+    const clean = assemblePdfTextItems(items);
+    expect(clean).toBe('प्रति, सुधारणा');
+    expect(cleanDevanagariSpacing('दि नां क ,  स ु ध ा र ण ा   प् र ति')).toBe(
+      'दि नां क , सु धा र णा प्र ति'
+    );
+
+    expect(
+      isExtractedPdfTextGarbled('बृ हन् मं" ब ई$ \uFFFD\uFFFD\uFFFD सुधारणा नो*टी#स=')
+    ).toBe(true);
+    expect(isExtractedPdfTextGarbled('अन्न व औषध प्रशासन, महाराष्ट्र राज्य — सुधारणा नोटीस')).toBe(
+      false
+    );
+  });
+});
+
+describe('backupEngine encryption & folder sanitization', () => {
+  it('encrypts and decrypts .fsobackup payload with AES-256-GCM and rejects wrong password', async () => {
+    const plain = new TextEncoder().encode(JSON.stringify({ ok: true, count: 42 }));
+    const envelope = await encryptBytesWithPassword(plain, 'FsoSecret#2026');
+    expect(envelope).toContain('FSO_ENCRYPTED_BACKUP_V1');
+
+    const decrypted = await decryptBytesWithPassword(envelope, 'FsoSecret#2026');
+    expect(new TextDecoder().decode(decrypted)).toBe(JSON.stringify({ ok: true, count: 42 }));
+
+    await expect(decryptBytesWithPassword(envelope, 'wrongpass')).rejects.toBeInstanceOf(BackupPasswordError);
+  });
+
+  it('sanitizes Drive folder path segments safely', () => {
+    expect(sanitizeFolderSegment('A/B:C*?"<>|  Shop')).toBe('A_B_C_Shop');
+  });
+});
+
+describe('docxEngine & offline aiAgent', () => {
+  it('builds valid preview models & non-empty DOCX ZIP blobs for all 18 document types (13 FSO + 5 FBO)', async () => {
+    expect(DOC_TYPE_DEFINITIONS).toHaveLength(18);
+    expect(DOC_TYPE_DEFINITIONS.filter((d) => d.sectionGroup === 'fbo')).toHaveLength(5);
+    for (const def of DOC_TYPE_DEFINITIONS) {
+      const model = buildDocPreviewModel(
+        {
+          docType: def.id,
+          docDate: '2026-12-12',
+          refNo: '2026/01',
+          defectsText: 'Uncovered trays',
+          notesText: 'Test note',
+          daysGiven: 14,
+          sampleCode: 'MH-01',
+          foodItem: 'Paneer',
+          sampleQty: '1kg',
+          retailCostRs: '300',
+          preservativeAdded: 'Formalin',
+          sealImpressionNo: 'SEAL-04',
+          pancha1: 'Pancha One',
+          pancha2: 'Pancha Two',
+          seizedItemsText: '10kg stale khoya',
+          seizureAction: 'seized_custody',
+        },
+        SAMPLE_PROFILE,
+        SAMPLE_SHOPS[0],
+        []
+      );
+      expect(model.title.length).toBeGreaterThan(5);
+      const blob = buildStandardDocxBlob(model);
+      expect(blob.size).toBeGreaterThan(500);
+      const header = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+      expect(String.fromCharCode(header[0], header[1])).toBe('PK');
+    }
+  });
+
+  it('renders every real .docx file in public/templates cleanly with sample shop data', () => {
+    const sampleData = {
+      shopName: 'Shri Ganesh Dairy & Sweets',
+      ownerName: 'Ramesh Patil',
+      fssaiNo: '11524001000412',
+      address: 'Shop 4, Market Road, Haveli',
+      wardArea: 'Market Road',
+      officerName: 'Priya Kulkarni',
+      designation: 'Food Safety Officer',
+      district: 'Pune',
+      officeAddress: 'FDA Pune',
+      date: '12/12/2026',
+      refNo: '2026/01',
+      defects: 'Uncovered trays in kitchen',
+      notes: 'Complaint Ticket #104',
+      daysGiven: '14',
+      sampleCode: 'MH-PUN-101',
+      foodItem: 'Loose Paneer',
+      sampleQty: '1 kg',
+      retailCostRs: '400',
+      pancha1: 'Pancha One',
+      pancha2: 'Pancha Two',
+      seizedItems: '25 kg Spoiled Mawa',
+    };
+
+    const withRealTemplates = DOC_TYPE_DEFINITIONS.filter((d) => d.realTemplateUrl);
+    expect(withRealTemplates.length).toBeGreaterThanOrEqual(10);
+
+    for (const def of withRealTemplates) {
+      const rel = def.realTemplateUrl!.replace(/^\//, '');
+      const fullPath = path.resolve(process.cwd(), 'public', rel);
+      const buf = readFileSync(fullPath);
+      const zip = new PizZip(buf);
+      const doc = new Docxtemplater(zip, { paragraphLoop: true, linebreaks: true, nullGetter: () => '' });
+      doc.render(sampleData);
+      const renderedXml = doc.getZip().file('word/document.xml')?.asText() || '';
+      expect(renderedXml).toContain('Shri Ganesh Dairy');
+    }
+  });
+
+  it('formats Marathi panchnama & Sec 32 offline drafts cleanly', () => {
+    expect(buildOfflineFormattedDraft('dirty kitchen', 'panchnama')).toContain('तपासणी');
+    expect(buildOfflineFormattedDraft('no license', 'sec32_draft')).toContain('Section 38');
+  });
+});
+
+describe('workflowEngine context-aware guidance', () => {
+  const emptyDrive = getDriveServerSnapshot();
+
+  it('tracks real not_started states on an empty vault without fake completion', () => {
+    const drafts = createInitialWorkspaceDrafts();
+    const res = computeWorkflowGuidance({
+      pathname: '/documents',
+      shops: [],
+      files: [],
+      inspections: [],
+      samples: [],
+      cases: [],
+      profile: SAMPLE_PROFILE,
+      driveState: emptyDrive,
+      drafts,
+    });
+
+    expect(res.counts.completed).toBe(0);
+    expect(res.counts.notStarted).toBe(7);
+    expect(res.nextRecommendation.href).toBe('/fbos');
+  });
+
+  it('detects unfinished drafts in other sections and failed samples needing cases', () => {
+    const drafts = createInitialWorkspaceDrafts();
+    drafts.documents.form.defectsText = 'Dirty trays';
+
+    const failedSample: SampleRecord = {
+      id: 'smp_1',
+      shopId: 'shop_1',
+      sampleCode: 'MH-01',
+      sampleType: 'statutory',
+      foodItem: 'Paneer',
+      quantityText: '1kg',
+      retailCostRs: 400,
+      sampleDate: '2026-12-01',
+      dispatchDueDate: '2026-12-02',
+      labReportDueDate: '2026-12-15',
+      sec77LimitDate: '2027-12-01',
+      status: 'substandard',
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    const res = computeWorkflowGuidance({
+      pathname: '/',
+      shops: SAMPLE_SHOPS,
+      files: [],
+      inspections: [],
+      samples: [failedSample],
+      cases: [],
+      profile: SAMPLE_PROFILE,
+      driveState: emptyDrive,
+      drafts,
+    });
+
+    expect(res.resumeDrafts.some((r) => r.href === '/documents')).toBe(true);
+    expect(res.stages.find((s) => s.href === '/documents')?.state).toBe('in_progress');
+    expect(res.stages.find((s) => s.href === '/samples')?.state).toBe('needs_attention');
+    expect(res.nextRecommendation.priority).toBe('urgent');
+    expect(res.nextRecommendation.href).toBe('/samples');
+  });
+});
+
+describe('mobileNotifications & Telegram digest', () => {
+  it('collects masked due alerts without leaking phone/FSSAI digits and formats clean Telegram digest', () => {
+    const shopWithDigits: FboShop = {
+      ...SAMPLE_SHOPS[0],
+      shopName: 'Shri Ganesh Dairy 11524001000412',
+    };
+    const ins: InspectionRecord = {
+      id: 'ins_1',
+      shopId: 'shop_1',
+      visitType: 'routine',
+      visitDate: '2026-12-01',
+      notes: '',
+      defects: ['Dirty kitchen'],
+      outcome: 'notice_sec32',
+      noticeDueDate: '2026-12-10',
+      answersReceivedDate: '2026-12-11',
+      reinspectionDueDate: '2026-12-12',
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    const masked = collectDueAlertsForNotification({
+      shops: [shopWithDigits],
+      inspections: [ins],
+      samples: [],
+      cases: [],
+      referenceDateIso: '2026-12-12',
+    });
+
+    expect(masked).toHaveLength(1);
+    expect(masked[0].shopLabel).not.toContain('11524001000412');
+    expect(masked[0].urgency).toBe('urgent');
+
+    const digest = buildDailyDigestText(masked, '2026-12-12');
+    expect(digest).toContain('Due Today / Overdue (1)');
+    expect(digest).toContain('Shri Ganesh Dairy');
+    expect(digest).toContain('Re-Inspect');
+  });
+});
+
+describe('marathiTools phonetic typing, search normalization & legacy detection', () => {
+  it('transliterates common FDA Marathi vocabulary and arbitrary syllables cleanly', () => {
+    expect(transliterateWordToMarathi('namaskar')).toBe('नमस्कार');
+    expect(transliterateWordToMarathi('tapasani')).toBe('तपासणी');
+    expect(transliterateWordToMarathi('panchnama')).toBe('पंचनामा');
+    expect(transliterateWordToMarathi('swachhata')).toBe('स्वच्छता');
+    expect(convertRomanTextToMarathi('tapasani madhye truti aali')).toBe('तपासणी मध्ये त्रुटी आली');
+
+    const conv = convertWordBeforeCursor('dukan band', 'dukan'.length);
+    expect(conv.nextText).toBe('दुकान band');
+    expect(getMarathiWordSuggestions('tapasani')).toContain('तपासणी');
+  });
+
+  it('normalizes Marathi numerals, matra spaces & detects legacy KrutiDev ASCII PDFs', () => {
+    expect(normalizeSearchText('त पा स णी  १२३')).toBe('त पा स णी 123');
+    expect(normalizeSearchText('दि नां क  सु ध ा र णा')).toBe('दि नां क सु धा र णा');
+    expect(looksLikeLegacyMarathiAscii('izfr, fnukad 12/12/2026 egksn; vUu व औषध')).toBe(true);
+    expect(isExtractedPdfTextGarbled('izfr, fnukad 12/12/2026 egksn; vUu व औषध')).toBe(true);
+  });
+});

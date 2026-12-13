@@ -1,0 +1,434 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { usePathname } from 'next/navigation';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { X } from 'lucide-react';
+import MobileAlertsModal from '@/components/field/MobileAlertsModal';
+import { getThemeSnapshot, setAppTheme, subscribeTheme } from '@/config/theme';
+import { useWorkspaceDrafts, WorkspaceProvider } from '@/context/WorkspaceContext';
+import { db, ensureDefaultProfile, requestPersistentStorage, todayISO } from '@/lib/db';
+import {
+  getDriveServerSnapshot,
+  getDriveStateSnapshot,
+  initAutoDriveSyncWatcher,
+  subscribeDriveState,
+} from '@/lib/googleDriveSync';
+import { animateWorkspaceEnter } from '@/lib/gsapMotion';
+import {
+  collectDueAlertsForNotification,
+  getMobileNotifyPrefsServerSnapshot,
+  getMobileNotifyPrefsSnapshot,
+  sendTodayAlertsToTelegram,
+  subscribeMobileNotifyPrefs,
+  syncMaskedAlertSchedule,
+  updateMobileNotifyPrefs,
+} from '@/lib/mobileNotifications';
+import type { OfficerProfile } from '@/lib/types';
+import { computeWorkflowGuidance } from '@/lib/workflowEngine';
+import PinLockOverlay, { sha256Pin } from './PinLockOverlay';
+import TopNavBar from './TopNavBar';
+
+function subscribeOnline(callback: () => void) {
+  window.addEventListener('online', callback);
+  window.addEventListener('offline', callback);
+  return () => {
+    window.removeEventListener('online', callback);
+    window.removeEventListener('offline', callback);
+  };
+}
+
+function subscribePinStore(callback: () => void) {
+  window.addEventListener('fso-pin-change', callback);
+  window.addEventListener('storage', callback);
+  return () => {
+    window.removeEventListener('fso-pin-change', callback);
+    window.removeEventListener('storage', callback);
+  };
+}
+
+function getPinLockedSnapshot(): boolean {
+  const hash = localStorage.getItem('fso_pin_hash');
+  if (!hash) return false;
+  return sessionStorage.getItem('fso_pin_unlocked') !== '1';
+}
+
+function getPinConfiguredSnapshot(): boolean {
+  return Boolean(localStorage.getItem('fso_pin_hash'));
+}
+
+function AppShellInner({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const isOnline = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
+  const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, () => 'light');
+  const isPinLocked = useSyncExternalStore(subscribePinStore, getPinLockedSnapshot, () => false);
+  const pinEnabled = useSyncExternalStore(subscribePinStore, getPinConfiguredSnapshot, () => false);
+  const driveState = useSyncExternalStore(subscribeDriveState, getDriveStateSnapshot, getDriveServerSnapshot);
+  const notifyPrefs = useSyncExternalStore(
+    subscribeMobileNotifyPrefs,
+    getMobileNotifyPrefsSnapshot,
+    getMobileNotifyPrefsServerSnapshot
+  );
+
+  const { drafts } = useWorkspaceDrafts();
+  const workspaceStageRef = useRef<HTMLDivElement>(null);
+
+  const [persisted, setPersisted] = useState<boolean | null>(null);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [alertsModalOpen, setAlertsModalOpen] = useState(false);
+  const [newPinInput, setNewPinInput] = useState('');
+  const [hasPinConfigured, setHasPinConfigured] = useState(false);
+
+  const profile = useLiveQuery(() => db.profile.get('default'), []);
+  const shops = useLiveQuery(() => db.shops.toArray(), [], []);
+  const files = useLiveQuery(() => db.files.toArray(), [], []);
+  const inspections = useLiveQuery(() => db.inspections.toArray(), [], []);
+  const samples = useLiveQuery(() => db.samples.toArray(), [], []);
+  const cases = useLiveQuery(() => db.cases.toArray(), [], []);
+  const queryNowMs = useLiveQuery(async () => Date.now(), [files.length, profile?.lastBackupAt], 0);
+
+  const inboxCount = useMemo(
+    () => files.filter((f) => f.linkedEntityType === 'inbox' || !f.shopId).length,
+    [files]
+  );
+
+  const dueAlertCount = useMemo(
+    () => collectDueAlertsForNotification({ shops, inspections, samples, cases }).length,
+    [shops, inspections, samples, cases]
+  );
+
+  const guidance = useMemo(
+    () =>
+      computeWorkflowGuidance({
+        pathname,
+        shops,
+        files,
+        inspections,
+        samples,
+        cases,
+        profile,
+        driveState,
+        drafts,
+        nowMs: queryNowMs,
+      }),
+    [pathname, shops, files, inspections, samples, cases, profile, driveState, drafts, queryNowMs]
+  );
+
+  const [formState, setFormState] = useState<OfficerProfile | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', getThemeSnapshot());
+    ensureDefaultProfile();
+    requestPersistentStorage().then(setPersisted);
+    initAutoDriveSyncWatcher();
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch((err) => {
+        console.warn('Service worker registration failed:', err);
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    return animateWorkspaceEnter(workspaceStageRef.current);
+  }, [pathname]);
+
+  // Background privacy-masked schedule sync & daily-once-on-open Telegram auto-ping
+  useEffect(() => {
+    const syncEnabled = notifyPrefs.morningScheduleSyncEnabled || notifyPrefs.webPushEnabled;
+    const autoTelegram = notifyPrefs.autoTelegramOnOpen;
+    if (!syncEnabled && !autoTelegram) return;
+
+    const timer = window.setTimeout(() => {
+      const dueItems = collectDueAlertsForNotification({
+        shops,
+        inspections,
+        samples,
+        cases,
+      });
+
+      if (syncEnabled && notifyPrefs.deviceId) {
+        syncMaskedAlertSchedule({ items: dueItems, prefs: notifyPrefs }).catch(() => {});
+      }
+
+      const today = todayISO();
+      if (autoTelegram && dueItems.length > 0 && notifyPrefs.lastAutoTelegramDate !== today) {
+        sendTodayAlertsToTelegram({ items: dueItems, prefs: notifyPrefs })
+          .then((res) => {
+            if (res.ok) {
+              updateMobileNotifyPrefs({ lastAutoTelegramDate: today });
+            }
+          })
+          .catch(() => {});
+      }
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [shops, inspections, samples, cases, notifyPrefs]);
+
+  function openProfileModal() {
+    setHasPinConfigured(Boolean(localStorage.getItem('fso_pin_hash')));
+    if (profile) {
+      setFormState({ ...profile });
+    } else {
+      setFormState({
+        id: 'default',
+        name: '',
+        designation: 'Food Safety Officer',
+        fsoCode: '',
+        talukaWard: '',
+        district: '',
+        officeAddress: 'Office of Assistant Commissioner (Food), FDA Maharashtra',
+        defaultNoticeDays: 14,
+        defaultReinspectDays: 5,
+        updatedAt: Date.now(),
+      });
+    }
+    setProfileModalOpen(true);
+  }
+
+  async function handleSaveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    if (!formState) return;
+    setSavingProfile(true);
+    try {
+      await db.profile.put({ ...formState, id: 'default', updatedAt: Date.now() });
+      const cleanPin = newPinInput.trim();
+      if (cleanPin && /^\d{4,6}$/.test(cleanPin)) {
+        const hash = await sha256Pin(cleanPin);
+        localStorage.setItem('fso_pin_hash', hash);
+        sessionStorage.setItem('fso_pin_unlocked', '1');
+        setHasPinConfigured(true);
+        window.dispatchEvent(new Event('fso-pin-change'));
+      }
+      setNewPinInput('');
+      setProfileModalOpen(false);
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
+  function handleClearPin() {
+    localStorage.removeItem('fso_pin_hash');
+    sessionStorage.removeItem('fso_pin_unlocked');
+    setHasPinConfigured(false);
+    setNewPinInput('');
+    window.dispatchEvent(new Event('fso-pin-change'));
+  }
+
+  function toggleTheme() {
+    setAppTheme(theme === 'dark' ? 'light' : 'dark');
+  }
+
+  function handleLockNow() {
+    sessionStorage.removeItem('fso_pin_unlocked');
+    window.dispatchEvent(new Event('fso-pin-change'));
+  }
+
+  return (
+    <div
+      id="app-shell"
+      className="fso-mesh-bg min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden flex flex-col text-ink"
+    >
+      {/* Premium Sticky Horizontal Top Navigation */}
+      <header className="no-print shrink-0 sticky top-0 z-30 bg-header backdrop-blur-md border-b border-line-subtle shadow-xs">
+        <TopNavBar
+          pathname={pathname}
+          guidance={guidance}
+          profile={profile}
+          inboxCount={inboxCount}
+          dueAlertCount={dueAlertCount}
+          isOnline={isOnline}
+          theme={theme === 'dark' ? 'dark' : 'light'}
+          pinEnabled={pinEnabled}
+          onToggleTheme={toggleTheme}
+          onLockNow={handleLockNow}
+          onOpenProfile={openProfileModal}
+          onOpenAlerts={() => setAlertsModalOpen(true)}
+        />
+      </header>
+
+      {/* Single Active Full-Width Workspace — Zero Sidebar Reservations */}
+      <main
+        id="app-main"
+        className="flex-1 lg:min-h-0 lg:overflow-hidden px-3 sm:px-5 pt-2.5 pb-4 lg:pb-3 min-w-0"
+      >
+        <div
+          ref={workspaceStageRef}
+          key={pathname}
+          className="max-w-[1720px] mx-auto h-full min-h-0 min-w-0"
+        >
+          {children}
+        </div>
+      </main>
+
+      {/* Global Mobile Push & Telegram Alerts Modal (Accessible from Header Bell) */}
+      {alertsModalOpen && (
+        <MobileAlertsModal
+          shops={shops}
+          inspections={inspections}
+          samples={samples}
+          cases={cases}
+          onClose={() => setAlertsModalOpen(false)}
+        />
+      )}
+
+      {/* Officer Profile Setup Modal */}
+      {profileModalOpen && formState && (
+        <div className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <form
+            onSubmit={handleSaveProfile}
+            className="w-full sm:max-w-lg bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3 max-h-[90dvh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-line-subtle pb-2">
+              <div>
+                <h2 className="text-base font-bold text-ink">Officer Profile (One-Time Setup)</h2>
+                <p className="text-xs text-ink-muted">Auto-fills notices, Panchnamas, and monthly MIS sheets.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(false)}
+                className="p-1.5 rounded-lg text-ink-muted hover:bg-surface-muted cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">Officer Full Name</span>
+                <input
+                  type="text"
+                  value={formState.name}
+                  onChange={(e) => setFormState({ ...formState, name: e.target.value })}
+                  placeholder="e.g., Priya Kulkarni"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">Designation</span>
+                <input
+                  type="text"
+                  value={formState.designation}
+                  onChange={(e) => setFormState({ ...formState, designation: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">Taluka / Ward / Zone</span>
+                <input
+                  type="text"
+                  value={formState.talukaWard}
+                  onChange={(e) => setFormState({ ...formState, talukaWard: e.target.value })}
+                  placeholder="e.g., Haveli / Ward C"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">District</span>
+                <input
+                  type="text"
+                  value={formState.district}
+                  onChange={(e) => setFormState({ ...formState, district: e.target.value })}
+                  placeholder="e.g., Pune / Thane"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">FSO Code / ID (Optional)</span>
+                <input
+                  type="text"
+                  value={formState.fsoCode}
+                  onChange={(e) => setFormState({ ...formState, fsoCode: e.target.value })}
+                  placeholder="e.g., MH-PUN-FSO-04"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">Re-Inspect After Answers (Days)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={formState.defaultReinspectDays}
+                  onChange={(e) =>
+                    setFormState({ ...formState, defaultReinspectDays: Math.max(1, Number(e.target.value) || 5) })
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
+                />
+              </label>
+            </div>
+
+            <label className="space-y-1 block text-xs">
+              <span className="font-semibold text-ink-secondary">Office Address (for Letterheads)</span>
+              <textarea
+                rows={2}
+                value={formState.officeAddress}
+                onChange={(e) => setFormState({ ...formState, officeAddress: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
+              />
+            </label>
+
+            <div className="p-3 rounded-xl bg-surface-muted border border-line-subtle space-y-1.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-ink-secondary">App Security PIN (Optional 4–6 digits)</span>
+                {hasPinConfigured && (
+                  <button
+                    type="button"
+                    onClick={handleClearPin}
+                    className="text-[11px] font-semibold text-danger-ink hover:underline cursor-pointer"
+                  >
+                    Disable PIN
+                  </button>
+                )}
+              </div>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                value={newPinInput}
+                onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, ''))}
+                placeholder="Enter 4-6 digits to set/update PIN (leave blank to keep unchanged)"
+                className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-ink"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line-subtle text-[11px] text-ink-muted">
+              <span>
+                Local Vault: <strong className="text-ink">{files.length} files</strong>
+                {persisted ? ' · Persistent storage active' : ''}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setProfileModalOpen(false)}
+                  className="px-3.5 py-2 rounded-lg text-xs font-semibold border border-line text-ink-secondary cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
+                >
+                  {savingProfile ? 'Saving...' : 'Save Officer Profile'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {isPinLocked && <PinLockOverlay />}
+    </div>
+  );
+}
+
+export default function AppShell({ children }: { children: React.ReactNode }) {
+  return (
+    <WorkspaceProvider>
+      <AppShellInner>{children}</AppShellInner>
+    </WorkspaceProvider>
+  );
+}

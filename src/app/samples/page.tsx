@@ -1,0 +1,358 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { Briefcase, FlaskConical, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useWorkspaceDrafts } from '@/context/WorkspaceContext';
+import { addDaysISO, db, daysDiffFromToday, formatDisplayDate, todayISO, uid } from '@/lib/db';
+import { createCaseFromFailedSample } from '@/lib/caseActions';
+import { changeSampleStatus } from '@/lib/fileActions';
+import type { SampleRecord, SampleStatus, SampleType } from '@/lib/types';
+
+export default function SamplesPage() {
+  const router = useRouter();
+  const { drafts, updateSection } = useWorkspaceDrafts();
+  const shops = useLiveQuery(() => db.shops.orderBy('shopName').toArray(), [], []);
+  const samples = useLiveQuery(() => db.samples.orderBy('createdAt').reverse().toArray(), [], []);
+  const cases = useLiveQuery(() => db.cases.toArray(), [], []);
+
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [expandedDatesIds, setExpandedDatesIds] = useState<Record<string, boolean>>({});
+  const toggleSampleDates = (id: string) =>
+    setExpandedDatesIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  const {
+    modalOpen,
+    editingSampleId,
+    shopId,
+    sampleType,
+    sampleCode,
+    foodItem,
+    quantityText,
+    retailCostRs,
+    sampleDate,
+  } = drafts.samples;
+
+  const setModalOpen = (val: boolean) => updateSection('samples', { modalOpen: val });
+  const setEditingSampleId = (val: string | null) => updateSection('samples', { editingSampleId: val });
+  const setShopId = (val: string) => updateSection('samples', { shopId: val });
+  const setSampleType = (val: SampleType) => updateSection('samples', { sampleType: val });
+  const setSampleCode = (val: string) => updateSection('samples', { sampleCode: val });
+  const setFoodItem = (val: string) => updateSection('samples', { foodItem: val });
+  const setQuantityText = (val: string) => updateSection('samples', { quantityText: val });
+  const setRetailCostRs = (val: string) => updateSection('samples', { retailCostRs: val });
+  const setSampleDate = (val: string) => updateSection('samples', { sampleDate: val });
+
+  const shopMap = useMemo(() => new Map(shops.map((s) => [s.id, s])), [shops]);
+  const caseBySample = useMemo(() => new Map(cases.filter((c) => c.sampleId).map((c) => [c.sampleId!, c])), [cases]);
+
+  const totalReimbursement = useMemo(
+    () => samples.reduce((sum, s) => sum + (s.retailCostRs || 0), 0),
+    [samples]
+  );
+
+  function openNewSampleModal() {
+    setEditingSampleId(null);
+    setShopId(shops[0]?.id || '');
+    setSampleType('statutory');
+    setSampleCode('');
+    setFoodItem('');
+    setQuantityText('');
+    setRetailCostRs('');
+    setSampleDate(todayISO());
+    setModalOpen(true);
+  }
+
+  function openEditSampleModal(smp: SampleRecord) {
+    setEditingSampleId(smp.id);
+    setShopId(smp.shopId);
+    setSampleType(smp.sampleType);
+    setSampleCode(smp.sampleCode);
+    setFoodItem(smp.foodItem);
+    setQuantityText(smp.quantityText);
+    setRetailCostRs(String(smp.retailCostRs || ''));
+    setSampleDate(smp.sampleDate);
+    setModalOpen(true);
+  }
+
+  async function handleSaveSample(e: React.FormEvent) {
+    e.preventDefault();
+    if (!shopId || !foodItem.trim()) return;
+    const now = Date.now();
+    if (editingSampleId) {
+      await db.samples.update(editingSampleId, {
+        shopId,
+        sampleCode: sampleCode.trim() || `SMP-${new Date().getFullYear()}-${String(samples.length).padStart(3, '0')}`,
+        sampleType,
+        foodItem: foodItem.trim(),
+        quantityText: quantityText.trim(),
+        retailCostRs: Number(retailCostRs) || 0,
+        sampleDate,
+        dispatchDueDate: addDaysISO(sampleDate, 1),
+        labReportDueDate: addDaysISO(sampleDate, 14),
+        sec77LimitDate: addDaysISO(sampleDate, 365),
+        updatedAt: now,
+      });
+    } else {
+      await db.samples.put({
+        id: uid('smp'),
+        shopId,
+        sampleCode: sampleCode.trim() || `SMP-${new Date().getFullYear()}-${String(samples.length + 1).padStart(3, '0')}`,
+        sampleType,
+        foodItem: foodItem.trim(),
+        quantityText: quantityText.trim(),
+        retailCostRs: Number(retailCostRs) || 0,
+        sampleDate,
+        dispatchDueDate: addDaysISO(sampleDate, 1),
+        labReportDueDate: addDaysISO(sampleDate, 14),
+        sec77LimitDate: addDaysISO(sampleDate, 365),
+        status: 'lifted',
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    setModalOpen(false);
+    setEditingSampleId(null);
+    setFoodItem('');
+    setSampleCode('');
+    setQuantityText('');
+    setRetailCostRs('');
+  }
+
+  async function handleDeleteSample(id: string) {
+    if (confirmDeleteId !== id) {
+      setConfirmDeleteId(id);
+      return;
+    }
+    await db.samples.delete(id);
+    setConfirmDeleteId(null);
+  }
+
+  async function updateSampleStatus(id: string, status: SampleStatus) {
+    await changeSampleStatus(id, status);
+  }
+
+  return (
+    <div className="space-y-3 lg:space-y-0 lg:h-full lg:flex lg:flex-col lg:gap-3 lg:min-h-0">
+      <section className="shrink-0 fso-card rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div>
+          <div className="flex items-center gap-2">
+            <div className="p-1.5 rounded-xl bg-emerald-500/10 text-emerald-600 ring-1 ring-emerald-500/20">
+              <FlaskConical className="w-4 h-4" />
+            </div>
+            <h1 className="text-base font-bold text-ink">Food Samples &amp; Money Spent (₹)</h1>
+          </div>
+          <p className="text-xs text-ink-muted mt-0.5">
+            Step 1: Tap + Log Sample when lifting food &rarr; App alerts you for Next-Day Dispatch, 14d Lab Report &amp; ₹ Reimbursement ({samples.length} samples · ₹{totalReimbursement} spent).
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={shops.length === 0}
+          onClick={openNewSampleModal}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:-translate-y-0.5 transition-all disabled:opacity-40 cursor-pointer shrink-0"
+        >
+          <Plus className="w-4 h-4" />
+          Log Sample
+        </button>
+      </section>
+
+      <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pane-scroll pr-1 p-0.5">
+        {samples.length === 0 ? (
+          <div className="fso-card rounded-2xl border-dashed p-8 text-center text-xs text-ink-muted">
+            No samples logged yet. Add a shop first, then log Statutory / Enforcement (4-part) or Surveillance samples here.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 fso-stagger">
+          {samples.map((smp) => {
+            const shop = shopMap.get(smp.shopId);
+            const sec77Days = daysDiffFromToday(smp.sec77LimitDate);
+            const isFailed = smp.status === 'substandard' || smp.status === 'misbranded' || smp.status === 'unsafe';
+            const showAllDates = Boolean(expandedDatesIds[smp.id]);
+
+            const nextDeadlineText =
+              smp.status === 'lifted'
+                ? `Dispatch Due: ${formatDisplayDate(smp.dispatchDueDate)}`
+                : smp.status === 'dispatched'
+                ? `14d Lab Due: ${formatDisplayDate(smp.labReportDueDate)}`
+                : smp.status === 'safe'
+                ? 'Safe — Closed'
+                : `Sec 77 Limit: ${formatDisplayDate(smp.sec77LimitDate)} (${sec77Days}d left)`;
+
+            return (
+              <div
+                key={smp.id}
+                className={`fso-card-interactive rounded-2xl p-4 space-y-2 text-xs ${
+                  isFailed ? 'border-danger-border/70' : ''
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-mono font-bold text-brand-ink">{smp.sampleCode}</span>
+                    <span className="mx-1.5 text-line">|</span>
+                    <strong className="text-ink">{smp.foodItem}</strong>
+                    <span className="ml-2 px-2 py-0.5 rounded-full bg-surface-muted text-ink-secondary font-semibold">
+                      {smp.sampleType === 'statutory' ? 'Statutory / Enforcement' : 'Surveillance'}
+                    </span>
+                  </div>
+                  <select
+                    value={smp.status}
+                    onChange={(e) => updateSampleStatus(smp.id, e.target.value as SampleStatus)}
+                    className="px-2.5 py-1 rounded-lg border border-line bg-surface-muted font-semibold text-ink"
+                  >
+                    <option value="lifted">Lifted (Dispatch Due)</option>
+                    <option value="dispatched">Dispatched to Lab &amp; DO</option>
+                    <option value="lab_received">Lab Report Received</option>
+                    <option value="safe">Safe (Closed)</option>
+                    <option value="substandard">Substandard (AO Sec 68)</option>
+                    <option value="misbranded">Misbranded (AO Sec 68)</option>
+                    <option value="unsafe">Unsafe (Court)</option>
+                  </select>
+                </div>
+
+                <div className="text-ink-secondary flex flex-wrap gap-3">
+                  <span>Shop: <strong>{shop?.shopName || 'Unknown'}</strong></span>
+                  <span>Lifted: {formatDisplayDate(smp.sampleDate)}</span>
+                  <span>Qty: {smp.quantityText || '—'}</span>
+                  <span>Cost Paid: <strong>₹{smp.retailCostRs}</strong></span>
+                </div>
+
+                <div className="text-[11px] flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-line-subtle">
+                  <div className="flex flex-wrap items-center gap-2 text-ink-muted">
+                    {!showAllDates ? (
+                      <>
+                        <span
+                          className={
+                            sec77Days !== null && sec77Days <= 60 && smp.status !== 'lifted' && smp.status !== 'dispatched' && smp.status !== 'safe'
+                              ? 'text-danger-ink font-bold'
+                              : 'font-medium text-ink'
+                          }
+                        >
+                          {nextDeadlineText}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => toggleSampleDates(smp.id)}
+                          className="text-[11px] font-semibold text-brand hover:underline cursor-pointer"
+                        >
+                          + All Dates
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span>Dispatch Due: <strong className="text-ink">{formatDisplayDate(smp.dispatchDueDate)}</strong></span>
+                        <span>14d Lab Due: <strong className="text-ink">{formatDisplayDate(smp.labReportDueDate)}</strong></span>
+                        <span className={sec77Days !== null && sec77Days <= 60 ? 'text-danger-ink font-bold' : ''}>
+                          Sec 77 Limit: {formatDisplayDate(smp.sec77LimitDate)} ({sec77Days}d left)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => toggleSampleDates(smp.id)}
+                          className="text-[11px] font-semibold text-ink-secondary hover:underline cursor-pointer"
+                        >
+                          Hide
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(smp.status === 'substandard' || smp.status === 'misbranded' || smp.status === 'unsafe') && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await createCaseFromFailedSample(smp);
+                          router.push('/cases');
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand text-brand-fg font-semibold hover:bg-brand-hover cursor-pointer"
+                      >
+                        <Briefcase className="w-3 h-3" />
+                        {caseBySample.has(smp.id) ? 'Open Case' : 'Open AO/Court Case'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openEditSampleModal(smp)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface-muted border border-line text-ink-secondary hover:text-ink font-semibold cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSample(smp.id)}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-semibold cursor-pointer ${
+                        confirmDeleteId === smp.id
+                          ? 'bg-danger-solid text-white border-danger-solid'
+                          : 'bg-surface-muted border-line text-danger-ink hover:bg-danger-bg'
+                      }`}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      {confirmDeleteId === smp.id ? 'Confirm' : 'Delete'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+          </div>
+        )}
+      </div>
+
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <form onSubmit={handleSaveSample} className="w-full sm:max-w-lg bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between border-b border-line-subtle pb-2">
+              <h3 className="text-sm font-bold text-ink">
+                {editingSampleId ? 'Edit Sample Entry' : 'Log Food Sample'}
+              </h3>
+              <button type="button" onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg text-ink-muted cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <label className="space-y-1 sm:col-span-2">
+                <span className="font-semibold text-ink-secondary">Shop / FBO *</span>
+                <select required value={shopId} onChange={(e) => setShopId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink">
+                  {shops.map((s) => (
+                    <option key={s.id} value={s.id}>{s.shopName}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">Sample Type</span>
+                <select value={sampleType} onChange={(e) => setSampleType(e.target.value as SampleType)} className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink">
+                  <option value="statutory">Statutory (Sec 47 - 4 Parts) / Enforcement</option>
+                  <option value="surveillance">Surveillance (Monitoring)</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">Date Lifted</span>
+                <input type="date" value={sampleDate} onChange={(e) => setSampleDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink" />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">Food Item *</span>
+                <input required type="text" value={foodItem} onChange={(e) => setFoodItem(e.target.value)} placeholder="e.g., Loose Paneer / Buffalo Milk" className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink" />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">Sample Code (Auto if blank)</span>
+                <input type="text" value={sampleCode} onChange={(e) => setSampleCode(e.target.value)} placeholder="e.g., MH-PUN-042" className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink" />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">Quantity Lifted</span>
+                <input type="text" value={quantityText} onChange={(e) => setQuantityText(e.target.value)} placeholder="e.g., 1000 g (4 x 250g)" className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink" />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">Retail Cost Paid (₹)</span>
+                <input type="number" min={0} value={retailCostRs} onChange={(e) => setRetailCostRs(e.target.value)} placeholder="e.g., 320" className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink" />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setModalOpen(false)} className="px-3.5 py-2 rounded-lg text-xs border border-line text-ink-secondary cursor-pointer">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover cursor-pointer">Save Sample</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

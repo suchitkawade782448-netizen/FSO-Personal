@@ -1,26 +1,240 @@
 @import "tailwindcss";
-
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+@import "../styles/tokens.css";
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-family-sans);
+  --font-mono: var(--font-family-mono);
+
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-surface-muted: var(--bg-surface-muted);
+  --color-header: var(--bg-header);
+  --color-sidebar: var(--bg-sidebar);
+  --color-sidebar-hover: var(--bg-sidebar-hover);
+  --color-overlay: var(--bg-overlay);
+
+  --color-ink: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-sidebar-ink: var(--text-sidebar);
+  --color-sidebar-muted: var(--text-sidebar-muted);
+
+  --color-line: var(--border-default);
+  --color-line-subtle: var(--border-subtle);
+  --color-line-sidebar: var(--border-sidebar);
+
+  --color-brand: var(--brand-primary);
+  --color-brand-accent: var(--brand-secondary);
+  --color-brand-hover: var(--brand-primary-hover);
+  --color-brand-fg: var(--brand-primary-fg);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-border: var(--brand-border);
+
+  --color-action-dark: var(--action-dark-bg);
+  --color-action-dark-hover: var(--action-dark-hover);
+  --color-action-dark-fg: var(--action-dark-fg);
+
+  --color-success-bg: var(--status-success-bg);
+  --color-success-ink: var(--status-success-text);
+  --color-success-border: var(--status-success-border);
+  --color-success-solid: var(--status-success-solid);
+
+  --color-warning-bg: var(--status-warning-bg);
+  --color-warning-ink: var(--status-warning-text);
+  --color-warning-border: var(--status-warning-border);
+
+  --color-danger-bg: var(--status-danger-bg);
+  --color-danger-ink: var(--status-danger-text);
+  --color-danger-border: var(--status-danger-border);
+  --color-danger-solid: var(--status-danger-solid);
+
+  --color-info-bg: var(--status-info-bg);
+  --color-info-ink: var(--status-info-text);
+  --color-info-border: var(--status-info-border);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-family-sans);
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: hidden;
+}
+
+[data-theme="dark"] select option {
+  background-color: #0f172a;
+  color: #f8fafc;
+}
+
+.fso-mesh-bg {
+  background-color: var(--bg-canvas);
+  background-image: var(--bg-canvas-glow);
+}
+
+/* GPU-composited View Transitions crossfade for Light <-> Dark theme */
+@keyframes fsoThemeFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+::view-transition-old(root) {
+  animation: none;
+  mix-blend-mode: normal;
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  animation: fsoThemeFadeIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  mix-blend-mode: normal;
+  z-index: 2;
+}
+
+/* Fallback crossfade for browsers without View Transitions API */
+html.fso-theme-transition,
+html.fso-theme-transition *,
+html.fso-theme-transition *::before,
+html.fso-theme-transition *::after {
+  transition-property: background-color, color, border-color, box-shadow, fill, stroke !important;
+  transition-duration: 280ms !important;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+/* Signature Glassmorphic & Moving Cards */
+.fso-card {
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-card);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease,
+    background-color 200ms ease;
+}
+
+.fso-card-interactive {
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-card);
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease,
+    background-color 200ms ease;
+}
+.fso-card-interactive:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-card-hover);
+}
+.fso-card-interactive:active {
+  transform: translateY(-1px) scale(0.992);
+}
+
+.fso-row-card {
+  box-shadow: var(--shadow-card);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease;
+}
+.fso-row-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-card-hover);
+}
+
+/* Smooth Tab & View Entrances */
+@keyframes fsoFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fsoFloatSlow {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.fso-tab-enter {
+  animation: fsoFadeSlideUp 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fso-float {
+  animation: fsoFloatSlow 3.6s ease-in-out infinite;
+}
+
+.fso-stagger > * {
+  animation: fsoFadeSlideUp 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.fso-stagger > *:nth-child(1) { animation-delay: 20ms; }
+.fso-stagger > *:nth-child(2) { animation-delay: 60ms; }
+.fso-stagger > *:nth-child(3) { animation-delay: 100ms; }
+.fso-stagger > *:nth-child(4) { animation-delay: 140ms; }
+.fso-stagger > *:nth-child(5) { animation-delay: 180ms; }
+.fso-stagger > *:nth-child(6) { animation-delay: 220ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fso-card-interactive:hover,
+  .fso-row-card:hover {
+    transform: none;
+  }
+  .fso-tab-enter,
+  .fso-float,
+  .fso-stagger > * {
+    animation: none !important;
+  }
+}
+
+/* Hide horizontal pill scrollbars gracefully */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Subtle slim scrollbar for internal split panes */
+.pane-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.pane-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-default);
+  border-radius: 9999px;
+}
+
+@media print {
+  html,
+  body,
+  #app-shell,
+  #app-main,
+  .print-reset-scroll {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  header,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
 }

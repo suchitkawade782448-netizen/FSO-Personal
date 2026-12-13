@@ -1,0 +1,489 @@
+'use client';
+
+import React, { useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  Bot,
+  FileText,
+  Mic,
+  MicOff,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import MarathiTextArea from '@/components/field/MarathiTextArea';
+import { useWorkspaceDrafts, type AgentChatTurn } from '@/context/WorkspaceContext';
+import { db, uid } from '@/lib/db';
+import {
+  buildOfflineFormattedDraft,
+  runLocalAgentQuery,
+} from '@/lib/aiAgent';
+import type { DocTemplateType } from '@/lib/docxEngine';
+import { maskSensitiveText, unmaskSensitiveText, type MaskedResult } from '@/lib/piiMasker';
+
+type ChatTurn = AgentChatTurn;
+
+interface SpeechRecognitionInstance {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+const SUGGESTIONS = [
+  'Which shops replied — need visit?',
+  'Which notices are overdue?',
+  'Total money spent on samples',
+  'Minimum sample quantity for paneer',
+  'Open Court / AO cases',
+];
+
+export default function AgentPage() {
+  const router = useRouter();
+  const { drafts, updateSection } = useWorkspaceDrafts();
+  const shops = useLiveQuery(() => db.shops.orderBy('shopName').toArray(), [], []);
+
+  const {
+    chatInput,
+    messages,
+    draftShopId,
+    draftDocType,
+    draftLang,
+    roughNotes,
+    voiceLang,
+    finalDraft,
+  } = drafts.agent;
+
+  const setChatInput = (val: string) => updateSection('agent', { chatInput: val });
+  const setMessages = (
+    updater: ChatTurn[] | ((prev: ChatTurn[]) => ChatTurn[])
+  ) =>
+    updateSection('agent', (prev) => ({
+      ...prev,
+      messages: typeof updater === 'function' ? updater(prev.messages) : updater,
+    }));
+  const setDraftShopId = (val: string) => updateSection('agent', { draftShopId: val });
+  const setDraftDocType = (val: DocTemplateType) => updateSection('agent', { draftDocType: val });
+  const setDraftLang = (val: 'en' | 'mr' | 'bilingual') => updateSection('agent', { draftLang: val });
+  const setRoughNotes = (
+    updater: string | ((prev: string) => string)
+  ) =>
+    updateSection('agent', (prev) => ({
+      ...prev,
+      roughNotes: typeof updater === 'function' ? updater(prev.roughNotes) : updater,
+    }));
+  const setVoiceLang = (val: 'mr-IN' | 'en-IN') => updateSection('agent', { voiceLang: val });
+  const setFinalDraft = (val: string) => updateSection('agent', { finalDraft: val });
+
+  const [listening, setListening] = useState(false);
+  const [maskedPreview, setMaskedPreview] = useState<MaskedResult | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
+
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+
+  async function handleAskVault(textToAsk?: string) {
+    const query = (textToAsk ?? chatInput).trim();
+    if (!query) return;
+    if (!textToAsk) setChatInput('');
+
+    const userMsg: ChatTurn = { id: uid('u'), role: 'user', text: query };
+    const result = await runLocalAgentQuery(query);
+    const botMsg: ChatTurn = {
+      id: uid('a'),
+      role: 'agent',
+      text: result.text,
+      links: result.links,
+    };
+    setMessages((prev) => [...prev, userMsg, botMsg]);
+  }
+
+  function toggleVoiceDictation() {
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
+    }
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionInstance;
+      webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setAiNotice('Voice dictation is not supported on this browser (try Chrome on Android/Desktop). You can still type notes.');
+      return;
+    }
+
+    setAiNotice(null);
+    const rec = new SpeechRec();
+    rec.lang = voiceLang;
+    rec.interimResults = false;
+    rec.continuous = false;
+    rec.onresult = (ev) => {
+      const parts: string[] = [];
+      for (let i = 0; i < ev.results.length; i++) {
+        parts.push(ev.results[i][0]?.transcript || '');
+      }
+      const spoken = parts.join(' ').trim();
+      if (spoken) {
+        setRoughNotes((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
+      }
+    };
+    rec.onerror = () => setListening(false);
+    rec.onend = () => setListening(false);
+    recognitionRef.current = rec;
+    setListening(true);
+    rec.start();
+  }
+
+  function handleOpenMaskPreview() {
+    if (!roughNotes.trim()) return;
+    setAiNotice(null);
+    const res = maskSensitiveText(roughNotes, shops);
+    setMaskedPreview(res);
+  }
+
+  function handleDraftOffline() {
+    if (!roughNotes.trim()) return;
+    const formatted = buildOfflineFormattedDraft(roughNotes, draftDocType);
+    setFinalDraft(formatted);
+    setMaskedPreview(null);
+    setAiNotice('Draft generated 100% offline on your mobile.');
+  }
+
+  async function handleSendMaskedToCloudAi() {
+    if (!maskedPreview) return;
+    setAiBusy(true);
+    setAiNotice(null);
+    try {
+      const resp = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          maskedPrompt: maskedPreview.maskedText,
+          docType: draftDocType,
+          language: draftLang,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.draft) {
+        const offline = buildOfflineFormattedDraft(roughNotes, draftDocType);
+        setFinalDraft(offline);
+        setAiNotice(
+          data?.error === 'NO_API_KEY'
+            ? 'No Gemini/Groq API key set on server yet — generated formatted draft offline instead!'
+            : `Online AI unavailable (${data?.error || 'Offline'}) — generated draft offline instead.`
+        );
+      } else {
+        const restored = unmaskSensitiveText(data.draft, maskedPreview.replacements);
+        setFinalDraft(restored);
+        setAiNotice(`Drafted via ${data.provider || 'AI'} and restored local shop details cleanly.`);
+      }
+      setMaskedPreview(null);
+    } catch {
+      const offline = buildOfflineFormattedDraft(roughNotes, draftDocType);
+      setFinalDraft(offline);
+      setMaskedPreview(null);
+      setAiNotice('Device appears offline — generated formatted draft locally.');
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  function handleOpenInStudio() {
+    if (!finalDraft.trim()) return;
+    const targetShopId = draftShopId || shops[0]?.id || '';
+    try {
+      sessionStorage.setItem(
+        'fso_agent_draft',
+        JSON.stringify({
+          shopId: targetShopId,
+          docType: draftDocType,
+          defectsText: finalDraft,
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+    router.push('/documents?fromAgent=1');
+  }
+
+  return (
+    <div className="space-y-4 lg:space-y-0 lg:h-full lg:grid lg:grid-cols-2 lg:gap-4 lg:min-h-0">
+      <section className="lg:h-full lg:flex lg:flex-col lg:min-h-0 fso-card rounded-2xl p-4 space-y-3">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-brand-soft text-brand ring-1 ring-brand-border">
+              <Bot className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-base font-bold text-ink">Smart Assistant — Ask Anything About Your Shops &amp; PDFs</h1>
+              <p className="text-xs text-ink-muted">Tap a quick question below or type a shop name — searches offline safely.</p>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-success-bg text-success-ink border border-success-border">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            Zero Data Leaves Phone
+          </span>
+        </div>
+
+        <div className="shrink-0 flex flex-wrap gap-1.5">
+          {SUGGESTIONS.map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => handleAskVault(s)}
+              className="fso-row-card px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-muted text-ink-secondary border border-line-subtle hover:border-brand hover:text-brand-ink cursor-pointer"
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+
+        <div className="lg:flex-1 lg:min-h-0 space-y-2 max-h-72 lg:max-h-none overflow-y-auto pane-scroll p-3 rounded-xl bg-surface-muted/85 border border-line-subtle fso-stagger">
+          {messages.map((m) => (
+            <div
+              key={m.id}
+              className={`p-2.5 rounded-xl text-xs whitespace-pre-wrap transition-all ${
+                m.role === 'user'
+                  ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg ml-8 shadow-xs'
+                  : 'bg-surface border border-line-subtle text-ink mr-6 shadow-xs'
+              }`}
+            >
+              <div>{m.text}</div>
+              {m.links && m.links.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mt-2 pt-2 border-t border-line-subtle">
+                  {m.links.map((lk) => (
+                    <Link
+                      key={lk.href + lk.label}
+                      href={lk.href}
+                      className="fso-row-card px-2.5 py-1 rounded-lg bg-brand-soft text-brand-ink border border-brand-border font-semibold hover:opacity-90"
+                    >
+                      {lk.label} &rarr;
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleAskVault();
+          }}
+          className="shrink-0 flex gap-2"
+        >
+          <input
+            type="text"
+            value={chatInput}
+            onChange={(e) => setChatInput(e.target.value)}
+            placeholder="Ask e.g. 'Show shops with Notice Answers' or type a shop/food name..."
+            className="flex-1 px-3 py-2 rounded-xl border border-line bg-surface-muted text-xs text-ink focus:bg-surface focus:outline-none focus:border-brand"
+          />
+          <button
+            type="submit"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover hover:-translate-y-0.5 transition-all cursor-pointer shadow-xs"
+          >
+            <Send className="w-3.5 h-3.5" />
+            Ask
+          </button>
+        </form>
+      </section>
+
+      <section className="lg:h-full lg:overflow-y-auto pane-scroll fso-card rounded-2xl p-4 space-y-3 relative">
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 rounded-xl bg-amber-500/10 text-amber-600 ring-1 ring-amber-500/20">
+            <Sparkles className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-ink">Rough Notes / Voice &rarr; Formal Notice or Panchnama</h2>
+            <p className="text-xs text-ink-muted">
+              Speak in Marathi/English or type rough bullet notes. Sensitive names/phones are masked and previewed before any online AI call.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+          <label className="space-y-1">
+            <span className="font-semibold text-ink-secondary">Shop (Optional)</span>
+            <select
+              value={draftShopId || shops[0]?.id || ''}
+              onChange={(e) => setDraftShopId(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-line bg-surface-muted text-ink"
+            >
+              {shops.length === 0 && <option value="">No shops saved yet</option>}
+              {shops.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.shopName}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="font-semibold text-ink-secondary">Target Document</span>
+            <select
+              value={draftDocType}
+              onChange={(e) => setDraftDocType(e.target.value as DocTemplateType)}
+              className="w-full px-3 py-2 rounded-xl border border-line bg-surface-muted text-ink"
+            >
+              <option value="panchnama">Marathi / Bilingual Panchnama</option>
+              <option value="non_compliance">Non-Compliance Report</option>
+              <option value="sec32_draft">Sec 32 Improvement Notice Draft</option>
+              <option value="seizure_memo">Seizure / Destruction Memo</option>
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="font-semibold text-ink-secondary">Draft Language</span>
+            <select
+              value={draftLang}
+              onChange={(e) => setDraftLang(e.target.value as typeof draftLang)}
+              className="w-full px-3 py-2 rounded-xl border border-line bg-surface-muted text-ink"
+            >
+              <option value="bilingual">English + Marathi</option>
+              <option value="mr">Marathi (मराठी)</option>
+              <option value="en">English</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-ink-secondary">Rough Field Notes</span>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={voiceLang}
+                onChange={(e) => setVoiceLang(e.target.value as 'mr-IN' | 'en-IN')}
+                className="px-2 py-1 rounded-lg border border-line bg-surface-muted text-ink text-[11px]"
+              >
+                <option value="mr-IN">Voice: मराठी</option>
+                <option value="en-IN">Voice: English</option>
+              </select>
+              <button
+                type="button"
+                onClick={toggleVoiceDictation}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                  listening ? 'bg-danger-solid text-white' : 'bg-brand-soft text-brand-ink border border-brand-border'
+                }`}
+              >
+                {listening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                {listening ? 'Stop Mic' : 'Speak Notes'}
+              </button>
+            </div>
+          </div>
+
+          <MarathiTextArea
+            showSnippets
+            rows={3}
+            value={roughNotes}
+            onChange={(val) => setRoughNotes(val)}
+            ariaLabel="Rough Field Notes"
+            placeholder="e.g., Found 15 kg expired paneer without label in dirty fridge, kitchen floor dirty, no license displayed..."
+            className="w-full px-3 py-2 rounded-xl border border-line bg-surface-muted text-ink text-xs"
+          />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!roughNotes.trim()}
+              onClick={handleOpenMaskPreview}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-40 cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              Prepare Draft (Masked Preview)
+            </button>
+            <button
+              type="button"
+              disabled={!roughNotes.trim()}
+              onClick={handleDraftOffline}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-surface-muted text-ink border border-line hover:opacity-85 disabled:opacity-40 cursor-pointer"
+            >
+              <WifiOff className="w-3.5 h-3.5" />
+              Format Offline Directly
+            </button>
+          </div>
+        </div>
+
+        {aiNotice && (
+          <div className="p-2.5 rounded-xl bg-warning-bg border border-warning-border text-xs text-warning-ink">
+            {aiNotice}
+          </div>
+        )}
+
+        {finalDraft && (
+          <div className="p-3.5 rounded-xl bg-surface-muted border border-line-subtle space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-ink">Generated Formal Wording (Editable)</span>
+              <button
+                type="button"
+                onClick={handleOpenInStudio}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-success-solid text-brand-fg hover:opacity-90 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Open in Document Studio &rarr;
+              </button>
+            </div>
+            <textarea
+              rows={5}
+              value={finalDraft}
+              onChange={(e) => setFinalDraft(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-line bg-surface text-ink text-xs"
+            />
+          </div>
+        )}
+      </section>
+
+      {maskedPreview && (
+        <div className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="w-full sm:max-w-lg bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between border-b border-line-subtle pb-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-success-solid" />
+                <h3 className="text-sm font-bold text-ink">Privacy Check — Masked Prompt Preview</h3>
+              </div>
+              <button type="button" onClick={() => setMaskedPreview(null)} className="p-1.5 rounded-lg text-ink-muted cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-ink-muted">
+              Review the exact text below before sending to Gemini/Groq. All detected shop names, owner names, phones, and FSSAI numbers are replaced with tokens ({maskedPreview.replacements.length} masked) and restored only on your phone.
+            </p>
+
+            <pre className="p-3 rounded-xl bg-surface-muted border border-line-subtle text-xs text-ink whitespace-pre-wrap max-h-48 overflow-y-auto font-mono">
+              {maskedPreview.maskedText}
+            </pre>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleDraftOffline}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-line text-ink-secondary hover:bg-surface-muted cursor-pointer"
+              >
+                Use Offline Formatter Instead
+              </button>
+              <button
+                type="button"
+                disabled={aiBusy}
+                onClick={handleSendMaskedToCloudAi}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
+              >
+                {aiBusy ? 'Drafting...' : 'Approve & Send Masked to AI'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
