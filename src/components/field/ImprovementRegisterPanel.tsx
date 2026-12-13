@@ -16,6 +16,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import AssigneeSelect from '@/components/field/AssigneeSelect';
+import CombinedReportPreviewModal from '@/components/field/CombinedReportPreviewModal';
 import FilePreviewModal from '@/components/field/FilePreviewModal';
 import RegisterRowEditorModal from '@/components/field/RegisterRowEditorModal';
 import { formatDisplayDate, todayISO } from '@/lib/db';
@@ -102,6 +103,10 @@ export default function ImprovementRegisterPanel({
     shop?: FboShop;
   } | null>(null);
   const [previewExcelFile, setPreviewExcelFile] = useState<StoredFile | null>(null);
+  const [reportPreviewOpen, setReportPreviewOpen] = useState<{
+    scope: 'my' | 'all';
+    status: 'all' | 'pending' | 'completed';
+  } | null>(null);
 
   const registerExcelFiles = useMemo(
     () => files.filter((f) => f.docCategory === 'excel_register' || f.fileExt === 'xlsx'),
@@ -316,21 +321,32 @@ export default function ImprovementRegisterPanel({
             )}
             <button
               type="button"
-              disabled={exporting !== null || inspections.length === 0}
-              onClick={() => handleExportCombined('my')}
+              disabled={inspections.length === 0}
+              onClick={() =>
+                setReportPreviewOpen({
+                  scope: officerFilter === 'all' ? 'all' : 'my',
+                  status:
+                    stageFilter === 'completed_closed'
+                      ? 'completed'
+                      : stageFilter === 'all'
+                        ? 'all'
+                        : 'pending',
+                })
+              }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              {exporting === 'my' ? 'Building...' : 'My Combined Report (.xlsx)'}
+              View &amp; Download Report (18-Col Format)
             </button>
             <button
               type="button"
               disabled={exporting !== null || inspections.length === 0}
-              onClick={() => handleExportCombined('all')}
+              onClick={() => handleExportCombined('my')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover disabled:opacity-50 cursor-pointer"
+              title="Download 4-tab Summary + Pending + Completed workbook"
             >
               <Download className="w-3.5 h-3.5" />
-              {exporting === 'all' ? 'Building...' : 'Full Zone (.xlsx)'}
+              {exporting === 'my' ? 'Building...' : '4-Tab Summary (.xlsx)'}
             </button>
           </div>
         </div>
@@ -769,6 +785,17 @@ export default function ImprovementRegisterPanel({
           file={previewExcelFile}
           shops={shops}
           onClose={() => setPreviewExcelFile(null)}
+        />
+      )}
+      {reportPreviewOpen && (
+        <CombinedReportPreviewModal
+          profile={profile}
+          shops={shops}
+          inspections={inspections}
+          files={files}
+          initialScope={reportPreviewOpen.scope}
+          initialStatusFilter={reportPreviewOpen.status}
+          onClose={() => setReportPreviewOpen(null)}
         />
       )}
     </div>

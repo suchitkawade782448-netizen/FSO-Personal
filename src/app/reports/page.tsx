@@ -30,6 +30,7 @@ import {
   InspectionStatusDonut,
   MonthlyActivityBarChart,
 } from '@/components/analytics/FsoCharts';
+import CombinedReportPreviewModal from '@/components/field/CombinedReportPreviewModal';
 import FilePreviewModal from '@/components/field/FilePreviewModal';
 import ImprovementRegisterPanel from '@/components/field/ImprovementRegisterPanel';
 import RegisterImportModal from '@/components/field/RegisterImportModal';
@@ -92,6 +93,7 @@ function ReportsAndBackupInner() {
   const [exportingMis, setExportingMis] = useState(false);
   const [exportingHandover, setExportingHandover] = useState(false);
   const [exportingCombined, setExportingCombined] = useState<'my' | 'all' | null>(null);
+  const [reportPreviewScope, setReportPreviewScope] = useState<'my' | 'all' | null>(null);
   const [pendingRegisterImport, setPendingRegisterImport] = useState<{
     parsed: ParsedImprovementRegisterResult;
     fileName: string;
@@ -598,23 +600,23 @@ function ReportsAndBackupInner() {
                 </button>
                 <button
                   type="button"
-                  disabled={exportingCombined !== null || inspections.length === 0}
-                  onClick={() => handleExportCombined('my')}
+                  disabled={inspections.length === 0}
+                  onClick={() => setReportPreviewScope('my')}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  {exportingCombined === 'my'
-                    ? 'Exporting...'
-                    : 'My Combined Completed vs Pending (.xlsx)'}
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  View &amp; Download Exact 18-Col Report
                 </button>
                 <button
                   type="button"
                   disabled={exportingCombined !== null || inspections.length === 0}
-                  onClick={() => handleExportCombined('all')}
+                  onClick={() => handleExportCombined('my')}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover disabled:opacity-50 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  {exportingCombined === 'all' ? 'Exporting...' : 'All Zone Combined (.xlsx)'}
+                  {exportingCombined === 'my'
+                    ? 'Exporting...'
+                    : '4-Tab Summary (.xlsx)'}
                 </button>
               </div>
             </section>
@@ -1128,6 +1130,16 @@ function ReportsAndBackupInner() {
 
       {previewFile && (
         <FilePreviewModal file={previewFile} shops={shops} onClose={() => setPreviewFile(null)} />
+      )}
+      {reportPreviewScope && (
+        <CombinedReportPreviewModal
+          profile={profile}
+          shops={shops}
+          inspections={inspections}
+          files={files}
+          initialScope={reportPreviewScope}
+          onClose={() => setReportPreviewScope(null)}
+        />
       )}
       {pendingRegisterImport && (
         <RegisterImportModal

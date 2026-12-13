@@ -3,6 +3,151 @@ import { db, formatDisplayDate } from './db';
 import { shareOrDownloadFile } from './caseExporter';
 import type { RegisterStage } from './registerParser';
 import { computeCombinedStage, getEffectiveOfficer, isRecordForOfficer } from './registerSync';
+import type { FboShop, InspectionRecord, StoredFile } from './types';
+
+export const OFFICIAL_REGISTER_HEADERS = [
+  'Sr. No',
+  'FSO Name',
+  'Inspection Date',
+  'Firm Name and Address',
+  'Licence No.',
+  'Improvement notice Date offline',
+  'improvement Notic online upload date',
+  'Reply Submitted by FBO Date',
+  'Followup Inspection Date',
+  'Reccommndation after Followup inspection',
+  'Hearing Date IF any',
+  'Hearing Order',
+  'Post Inspection after if any',
+  'Reccommndation',
+  'Suspention',
+  'Appel',
+  'Remark',
+  'Closed on Foscos',
+] as const;
+
+export interface OfficialRegisterExportRow {
+  inspection: InspectionRecord;
+  shop?: FboShop;
+  stage: RegisterStage;
+  isCompleted: boolean;
+  sourceLabel: string;
+  filesCount: number;
+  effFso: string;
+  origFso: string;
+  cells: [
+    string, string, string, string, string, string,
+    string, string, string, string, string, string,
+    string, string, string, string, string, string
+  ];
+}
+
+export function formatDotDate(iso?: string): string {
+  if (!iso) return '';
+  const p = iso.split('-');
+  return p.length === 3 ? `${p[2]}.${p[1]}.${p[0]}` : iso;
+}
+
+export function buildOfficialRegisterPreviewRows(params: {
+  shops: FboShop[];
+  inspections: InspectionRecord[];
+  files: StoredFile[];
+  scope: 'my' | 'all';
+  statusFilter: 'all' | 'pending' | 'completed';
+  activeOfficer?: string;
+}): OfficialRegisterExportRow[] {
+  const shopMap = new Map(params.shops.map((s) => [s.id, s]));
+  const filesByShop = new Map<string, number>();
+  for (const f of params.files) {
+    if (f.shopId) filesByShop.set(f.shopId, (filesByShop.get(f.shopId) || 0) + 1);
+  }
+
+  const activeOfficer = (params.activeOfficer || '').trim();
+  const scoped = params.inspections.filter((ins) => {
+    if (params.scope === 'all' || !activeOfficer) return true;
+    return isRecordForOfficer(ins, activeOfficer, shopMap.get(ins.shopId));
+  });
+
+  const sorted = [...scoped].sort((a, b) => {
+    const srA = parseInt(a.registerSrNo || '', 10);
+    const srB = parseInt(b.registerSrNo || '', 10);
+    if (Number.isFinite(srA) && Number.isFinite(srB) && srA !== srB) return srA - srB;
+    return a.visitDate.localeCompare(b.visitDate);
+  });
+
+  const mapped: OfficialRegisterExportRow[] = [];
+
+  for (const ins of sorted) {
+    const shop = shopMap.get(ins.shopId);
+    const stage = computeCombinedStage(ins);
+    const isCompleted = stage === 'completed_closed';
+    if (params.statusFilter === 'pending' && isCompleted) continue;
+    if (params.statusFilter === 'completed' && !isCompleted) continue;
+
+    const effFso = getEffectiveOfficer(ins, shop) || activeOfficer || '';
+    const origFso = ins.assignedFsoName || effFso;
+    const raw = ins.extraFields || {};
+
+    const firmText =
+      raw.rawFirmAndAddress ||
+      (shop
+        ? `${shop.shopName}${shop.ownerName ? `, ${shop.ownerName}` : ''}\n${shop.address || shop.wardArea || ''}`.trim()
+        : 'Unknown Firm');
+
+    const noff = ins.noticeOfflineDate ? formatDotDate(ins.noticeOfflineDate) : raw.rawNoticeOffline || '';
+    const nonl = ins.noticeOnlineDate ? formatDotDate(ins.noticeOnlineDate) : raw.rawNoticeOnline || '';
+    const reply = ins.answersReceivedDate
+      ? raw.rawReply &&
+        !/^(no|n\/a)$/i.test(raw.rawReply.trim()) &&
+        raw.rawReply.includes(formatDotDate(ins.answersReceivedDate))
+        ? raw.rawReply
+        : `${formatDotDate(ins.answersReceivedDate)}${ins.replyInwardRef ? ` (${ins.replyInwardRef})` : ''}`
+      : raw.rawReply || ins.replyInwardRef || (ins.replyReceivedFlag ? 'Yes' : '');
+    const fdate = ins.reinspectionCompletedDate
+      ? raw.rawFollowup && raw.rawFollowup.includes(formatDotDate(ins.reinspectionCompletedDate))
+        ? raw.rawFollowup
+        : formatDotDate(ins.reinspectionCompletedDate)
+      : ins.followupDatesText || raw.rawFollowup || '';
+    const hdate = ins.hearingDate ? formatDotDate(ins.hearingDate) : raw.rawHearingDate || '';
+    const isClosed = Boolean(ins.closedOnFoscos || ins.outcome === 'clean');
+
+    const sr = ins.registerSrNo || String(mapped.length + 1);
+    const cells: OfficialRegisterExportRow['cells'] = [
+      sr,
+      effFso,
+      formatDotDate(ins.visitDate),
+      firmText,
+      shop?.fssaiNo || '',
+      noff,
+      nonl,
+      reply,
+      fdate,
+      ins.followupRecommendation || raw.rawFollowupRec || '',
+      hdate,
+      ins.hearingOrder || raw.rawHearingOrder || '',
+      ins.postInspectionDate || raw.rawPostInspection || '',
+      ins.postRecommendation || raw.rawPostRec || '',
+      ins.suspensionStatus || raw.rawSuspension || '',
+      ins.appealStatus || raw.rawAppeal || '',
+      ins.finalRemark || raw.rawRemark || ins.notes || '',
+      isClosed ? 'Yes' : '',
+    ];
+
+    mapped.push({
+      inspection: ins,
+      shop,
+      stage,
+      isCompleted,
+      sourceLabel: formatSourceLabel(ins.source),
+      filesCount: shop ? filesByShop.get(shop.id) || 0 : 0,
+      effFso,
+      origFso,
+      cells,
+    });
+  }
+
+  return mapped;
+}
 
 function styleHeaderRow(row: ExcelJS.Row) {
   row.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
@@ -600,6 +745,57 @@ export async function exportCombinedRegisterWorkbook(
   );
   const mode = await shareOrDownloadFile(blob, fileName, 'Combined FSO Improvement Register Report');
   return { mode, pendingCount, completedCount };
+}
+
+export async function buildExactFormatCombinedRegisterBlob(params: {
+  rows: OfficialRegisterExportRow[];
+  scope: 'my' | 'all';
+  statusFilter: 'all' | 'pending' | 'completed';
+  activeOfficer?: string;
+}): Promise<{ blob: Blob; fileName: string }> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = params.activeOfficer || 'Maharashtra FDA FSO Assistant';
+  wb.created = new Date();
+
+  const ws = wb.addWorksheet('Sheet2');
+  const widths = [8, 15, 14, 46, 18, 16, 16, 22, 18, 28, 14, 16, 16, 18, 12, 12, 30, 15];
+  ws.columns = OFFICIAL_REGISTER_HEADERS.map((header, idx) => ({
+    header,
+    key: `c${idx}`,
+    width: widths[idx] || 18,
+  }));
+  styleHeaderRow(ws.getRow(1));
+
+  for (const r of params.rows) {
+    ws.addRow(r.cells);
+  }
+  applyThinBorders(ws);
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
+
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const stamp = new Date().toISOString().slice(0, 10);
+  const officerSlug =
+    params.scope === 'my' && params.activeOfficer
+      ? params.activeOfficer.replace(/[^a-zA-Z0-9]+/g, '_')
+      : 'Zone_All';
+  const statusSlug = params.statusFilter === 'all' ? '' : `_${params.statusFilter}`;
+  return {
+    blob,
+    fileName: `Improvement_Register_${officerSlug}${statusSlug}_${stamp}.xlsx`,
+  };
+}
+
+export async function exportExactFormatCombinedRegister(params: {
+  rows: OfficialRegisterExportRow[];
+  scope: 'my' | 'all';
+  statusFilter: 'all' | 'pending' | 'completed';
+  activeOfficer?: string;
+}): Promise<'shared' | 'downloaded'> {
+  const { blob, fileName } = await buildExactFormatCombinedRegisterBlob(params);
+  return shareOrDownloadFile(blob, fileName, 'Official 18-Col Improvement Register');
 }
 
 export async function buildWorkbookBlobFromRows(sheetName: string, rows: string[][]): Promise<Blob> {

@@ -22,12 +22,18 @@ import {
   parseCsvRows,
 } from '@/lib/fileExtractor';
 import { createInitialWorkspaceDrafts } from '@/context/WorkspaceContext';
+import {
+  buildExactFormatCombinedRegisterBlob,
+  buildOfficialRegisterPreviewRows,
+  OFFICIAL_REGISTER_HEADERS,
+} from '@/lib/excelEngine';
 import { getDriveServerSnapshot } from '@/lib/googleDriveSync';
 import {
   parseFirmAndAddressBlock,
   parseImprovementRegisterFile,
   parseImprovementRegisterWorksheets,
   parseRegisterDateCell,
+  streamParseXlsxWorkbook,
 } from '@/lib/registerParser';
 import { computeCombinedStage, isRecordForOfficer } from '@/lib/registerSync';
 import {
@@ -564,4 +570,173 @@ describe('registerParser & officer tagging workflow', () => {
     expect(parsed!.stageCounts.notice_issued_waiting_reply).toBe(139);
     expect(parsed!.stageCounts.notice_pending).toBe(10);
   }, 20000);
+
+  it('builds View-First 18-column official rows across Excel + Manual + PDF sources and exports single-sheet Sheet2', async () => {
+    const shops: FboShop[] = [
+      {
+        id: 'shop-1',
+        shopName: 'M/s Annapurna Dairy',
+        ownerName: 'Ramesh Shinde',
+        fssaiNo: '11521003000111',
+        phone: '9822000001',
+        address: 'Shop 4, FC Road, Pune',
+        wardArea: 'Zone 03',
+        category: 'Dairy & Milk Products',
+        noticeStatus: 'closed',
+        assignedFsoName: 'H.A.Yeole',
+        taggedToFsoName: 'S.P.Patil',
+        createdAt: 1000,
+        updatedAt: 2000,
+      },
+      {
+        id: 'shop-2',
+        shopName: 'M/s Shreeji Super Market',
+        ownerName: 'Kishor Jain',
+        fssaiNo: '11521003000071',
+        phone: '9822000002',
+        address: 'MG Road, Shivajinagar, Pune',
+        wardArea: 'Zone 03',
+        category: 'Retailer / Supermarket',
+        noticeStatus: 'notice_sent',
+        assignedFsoName: 'S.P.Patil',
+        createdAt: 1000,
+        updatedAt: 2000,
+      },
+      {
+        id: 'shop-3',
+        shopName: 'M/s Balaji Bakery',
+        ownerName: 'Suresh Kale',
+        fssaiNo: '11521003000999',
+        phone: '9822000003',
+        address: 'Karve Nagar, Pune',
+        wardArea: 'Zone 03',
+        category: 'Bakery',
+        noticeStatus: 'notice_sent',
+        assignedFsoName: 'A.S.Jadhav',
+        createdAt: 1000,
+        updatedAt: 2000,
+      },
+    ];
+
+    const inspections: InspectionRecord[] = [
+      {
+        id: 'ins-excel',
+        shopId: 'shop-1',
+        visitType: 'routine',
+        visitDate: '2026-04-03',
+        notes: 'Initial register inspection',
+        defects: ['Pest proof mesh'],
+        outcome: 'notice_sec32',
+        source: 'excel_register',
+        registerSrNo: '101',
+        assignedFsoName: 'H.A.Yeole',
+        taggedToFsoName: 'S.P.Patil',
+        noticeOfflineDate: '2026-04-06',
+        noticeOnlineDate: '2026-04-07',
+        answersReceivedDate: '2026-04-20',
+        replyInwardRef: 'INW/42',
+        reinspectionCompletedDate: '2026-04-25',
+        followupRecommendation: 'All defects complied',
+        hearingDate: '2026-04-28',
+        hearingOrder: 'Dropped',
+        postInspectionDate: '2026-04-30',
+        postRecommendation: 'Satisfactory',
+        suspensionStatus: 'No',
+        appealStatus: 'Nil',
+        finalRemark: 'Closed after compliance',
+        closedOnFoscos: true,
+        createdAt: 1000,
+        updatedAt: 2000,
+      },
+      {
+        id: 'ins-manual',
+        shopId: 'shop-2',
+        visitType: 'routine',
+        visitDate: '2026-12-10',
+        notes: 'Cold storage temperature deviation',
+        defects: ['Thermometer missing'],
+        outcome: 'notice_sec32',
+        source: 'manual',
+        assignedFsoName: 'S.P.Patil',
+        noticeOfflineDate: '2026-12-10',
+        createdAt: 3000,
+        updatedAt: 3000,
+      },
+      {
+        id: 'ins-pdf',
+        shopId: 'shop-3',
+        visitType: 'complaint',
+        visitDate: '2026-12-11',
+        notes: 'FoSCoRIS portal upload',
+        defects: ['Hygiene'],
+        outcome: 'notice_sec32',
+        source: 'pdf_upload',
+        assignedFsoName: 'A.S.Jadhav',
+        noticeOnlineDate: '2026-12-11',
+        createdAt: 4000,
+        updatedAt: 4000,
+      },
+    ];
+
+    const myRows = buildOfficialRegisterPreviewRows({
+      shops,
+      inspections,
+      files: [],
+      scope: 'my',
+      statusFilter: 'all',
+      activeOfficer: 'S.P.Patil',
+    });
+
+    expect(myRows).toHaveLength(2);
+    expect(myRows[0].cells).toHaveLength(18);
+    expect(myRows[0].cells[0]).toBe('101');
+    expect(myRows[0].cells[1]).toBe('S.P.Patil');
+    expect(myRows[0].cells[2]).toBe('03.04.2026');
+    expect(myRows[0].cells[5]).toBe('06.04.2026');
+    expect(myRows[0].cells[6]).toBe('07.04.2026');
+    expect(myRows[0].cells[7]).toBe('20.04.2026 (INW/42)');
+    expect(myRows[0].cells[8]).toBe('25.04.2026');
+    expect(myRows[0].cells[10]).toBe('28.04.2026');
+    expect(myRows[0].cells[16]).toBe('Closed after compliance');
+    expect(myRows[0].cells[17]).toBe('Yes');
+
+    expect(myRows[1].sourceLabel).toBe('Manual Entry');
+    expect(myRows[1].cells[2]).toBe('10.12.2026');
+    expect(myRows[1].cells[3]).toContain('M/s Shreeji Super Market');
+    expect(myRows[1].cells[17]).toBe('');
+
+    const allRows = buildOfficialRegisterPreviewRows({
+      shops,
+      inspections,
+      files: [],
+      scope: 'all',
+      statusFilter: 'all',
+      activeOfficer: 'S.P.Patil',
+    });
+    expect(allRows).toHaveLength(3);
+    expect(allRows.map((r) => r.sourceLabel)).toContain('PDF / Word Upload');
+
+    const { blob, fileName } = await buildExactFormatCombinedRegisterBlob({
+      rows: allRows,
+      scope: 'all',
+      statusFilter: 'all',
+      activeOfficer: 'S.P.Patil',
+    });
+    expect(fileName).toMatch(/^Improvement_Register_Zone_All_\d{4}-\d{2}-\d{2}\.xlsx$/);
+
+    const parsedBack = await streamParseXlsxWorkbook(await blob.arrayBuffer());
+    expect(parsedBack).toHaveLength(1);
+    expect(parsedBack[0].name).toBe('Sheet2');
+
+    const exportedRows = parsedBack[0].rows;
+    expect(exportedRows).toHaveLength(4);
+    expect(exportedRows[0]).toEqual([...OFFICIAL_REGISTER_HEADERS]);
+    expect(exportedRows[1][0]).toBe('101');
+    expect(exportedRows[1][1]).toBe('S.P.Patil');
+    expect(exportedRows[1][2]).toBe('03.04.2026');
+    expect(exportedRows[1][17]).toBe('Yes');
+    expect(exportedRows[2][2]).toBe('10.12.2026');
+    expect(exportedRows[3][1]).toBe('A.S.Jadhav');
+    expect(exportedRows[3][6]).toBe('11.12.2026');
+  });
 });
