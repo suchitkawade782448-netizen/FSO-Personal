@@ -7,6 +7,7 @@ import {
 } from './keyResolver';
 import {
   computeBusinessContentHash,
+  normalizeFssaiDigits,
   normalizeImprovementRow,
   type NormalizedImprovementRowResult,
   type RawMappedRowInput,
@@ -161,6 +162,7 @@ export function analyzeWorkbookRowsCore(params: {
 
   // Pass 1: Resolve business keys and count intra-file occurrences to catch DUPLICATE_IN_UPLOAD
   const keyOccurrences = new Map<string, number[]>();
+  const licToAnchors = new Map<string, Set<string>>();
   const rowKeys = normalizedRows.map((norm) => {
     const resolved = resolveImprovementBusinessKey({
       explicitRef: norm.explicitRef,
@@ -170,6 +172,13 @@ export function analyzeWorkbookRowsCore(params: {
       const arr = keyOccurrences.get(resolved.businessKey) || [];
       arr.push(norm.rowNumber);
       keyOccurrences.set(resolved.businessKey, arr);
+
+      const rowLicDigits = normalizeFssaiDigits(norm.canonical.fssaiNo);
+      if (rowLicDigits.length >= 12 && resolved.shopAnchor) {
+        const anchorSet = licToAnchors.get(rowLicDigits) || new Set<string>();
+        anchorSet.add(resolved.shopAnchor);
+        licToAnchors.set(rowLicDigits, anchorSet);
+      }
     }
     return resolved;
   });
@@ -198,6 +207,13 @@ export function analyzeWorkbookRowsCore(params: {
     const allErrors = [...norm.validationErrors];
     if (resolved.error && !allErrors.includes(resolved.error)) {
       allErrors.push(resolved.error);
+    }
+    const allWarnings = [...norm.warnings];
+    const rowLicDigits = normalizeFssaiDigits(norm.canonical.fssaiNo);
+    if (rowLicDigits.length >= 12 && (licToAnchors.get(rowLicDigits)?.size ?? 0) > 1) {
+      allWarnings.push(
+        `Shared FSSAI ${rowLicDigits} appears on multiple distinct shops in this Excel — please verify if copy-pasted.`
+      );
     }
 
     let classification: RecordClassification;
@@ -304,7 +320,7 @@ export function analyzeWorkbookRowsCore(params: {
       clearApprovedFields: norm.clearRequestedFields,
       blankPreservedFields,
       validationErrors: allErrors,
-      warnings: norm.warnings,
+      warnings: allWarnings,
       probableRelinkCandidate,
       createdAt: now,
     });

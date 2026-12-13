@@ -9,6 +9,7 @@ import type {
 import {
   buildCanonicalFromEntities,
   computeBusinessContentHash,
+  normalizeBlankSentinel,
 } from './importEngine/normalizer';
 import { resolveImprovementBusinessKey } from './importEngine/keyResolver';
 import type {
@@ -35,8 +36,8 @@ export class FsoAssistantDB extends Dexie {
   recordChangeHistory!: Table<RecordChangeHistoryEntry, string>;
   registerColumnMappings!: Table<RegisterColumnMappingProfile, string>;
 
-  constructor() {
-    super('MaharashtraFsoAssistantDB');
+  constructor(dbName = 'MaharashtraFsoAssistantDB') {
+    super(dbName);
     this.version(1).stores({
       profile: 'id',
       shops: 'id, shopName, fssaiNo, wardArea, noticeStatus, updatedAt',
@@ -146,6 +147,119 @@ export class FsoAssistantDB extends Dexie {
         }
         if (insUpdates.length > 0) {
           await tx.table('inspections').bulkPut(insUpdates);
+        }
+      });
+
+    this.version(5)
+      .stores({
+        profile: 'id',
+        shops: 'id, shopName, fssaiNo, wardArea, noticeStatus, assignedFsoName, taggedToFsoName, businessKey, createdAt, updatedAt',
+        files: 'id, shopId, linkedEntityType, linkedEntityId, docCategory, fileName, sha256Hash, createdAt',
+        inspections:
+          'id, shopId, visitDate, outcome, source, assignedFsoName, taggedToFsoName, closedOnFoscos, noticeDueDate, reinspectionDueDate, [registerType+businessKey], businessKey, createdAt, updatedAt',
+        samples: 'id, shopId, sampleCode, sampleType, status, sampleDate, labReportDueDate, sec77LimitDate, createdAt, updatedAt',
+        cases: 'id, shopId, sampleId, caseType, nextHearingDate, status, createdAt, updatedAt',
+        templates: 'id, templateType, createdAt, updatedAt',
+        registerRecords:
+          '&id, &[registerType+businessKey], registerType, entityTable, entityId, shopId, contentHash, version, lastImportBatchId, updatedAt',
+        importBatches:
+          '&id, registerType, fileHash, fileName, importStatus, importedBy, importedAt',
+        importStagingRecords:
+          '&id, batchId, [batchId+classification], [batchId+resolution], businessKey, createdAt',
+        recordChangeHistory:
+          '&id, [registerType+businessKey], importBatchId, entityId, action, changedBy, changedAt',
+        registerColumnMappings:
+          '&id, &[registerType+headerSignature], registerType, updatedAt',
+      })
+      .upgrade(async (tx) => {
+        const shops = (await tx.table('shops').toArray()) as FboShop[];
+        const shopMap = new Map(shops.map((s) => [s.id, s]));
+        const existingRegs = (await tx.table('registerRecords').toArray()) as RegisterRecordEntity[];
+        const existingRegByEntity = new Map(existingRegs.map((r) => [r.entityId, r]));
+        const preservedOtherRegs = existingRegs.filter((r) => r.entityTable !== 'inspections');
+
+        const inspections = (await tx.table('inspections').toArray()) as InspectionRecord[];
+        const regByKey = new Map<string, RegisterRecordEntity>();
+        const insUpdates: InspectionRecord[] = [];
+
+        for (const ins of inspections) {
+          if (ins.source !== 'excel_register' && ins.source !== 'combined') continue;
+          const cleanedIns: InspectionRecord = {
+            ...ins,
+            replyInwardRef: normalizeBlankSentinel(ins.replyInwardRef),
+            followupDatesText: normalizeBlankSentinel(ins.followupDatesText),
+            followupRecommendation: normalizeBlankSentinel(ins.followupRecommendation),
+            hearingOrder: normalizeBlankSentinel(ins.hearingOrder),
+            postInspectionDate: normalizeBlankSentinel(ins.postInspectionDate),
+            postRecommendation: normalizeBlankSentinel(ins.postRecommendation),
+            suspensionStatus: normalizeBlankSentinel(ins.suspensionStatus),
+            appealStatus: normalizeBlankSentinel(ins.appealStatus),
+            finalRemark: normalizeBlankSentinel(ins.finalRemark),
+          };
+
+          const shop = shopMap.get(cleanedIns.shopId);
+          const canonical = buildCanonicalFromEntities(cleanedIns, shop);
+          const resolved = resolveImprovementBusinessKey({
+            explicitRef: cleanedIns.foscorisRefId || cleanedIns.noticeRefNo,
+            canonical,
+          });
+          if (!resolved.businessKey) {
+            insUpdates.push(cleanedIns);
+            continue;
+          }
+
+          const contentHash = computeBusinessContentHash(canonical);
+          const mapKey = `improvement_register::${resolved.businessKey}`;
+          const prev = regByKey.get(mapKey);
+          const oldReg = existingRegByEntity.get(cleanedIns.id);
+
+          if (!prev || cleanedIns.updatedAt >= prev.updatedAt) {
+            regByKey.set(mapKey, {
+              id: oldReg?.id || prev?.id || `reg_${cleanedIns.id}`,
+              registerType: 'improvement_register',
+              businessKey: resolved.businessKey,
+              keyTier: resolved.keyTier,
+              entityTable: 'inspections',
+              entityId: cleanedIns.id,
+              shopId: cleanedIns.shopId,
+              businessData: canonical,
+              contentHash,
+              version: oldReg?.version || cleanedIns.version || 1,
+              lastImportBatchId: oldReg?.lastImportBatchId || cleanedIns.lastImportBatchId,
+              createdAt: oldReg?.createdAt || cleanedIns.createdAt,
+              updatedAt: cleanedIns.updatedAt,
+            });
+          }
+
+          insUpdates.push({
+            ...cleanedIns,
+            registerType: 'improvement_register',
+            businessKey: resolved.businessKey,
+            contentHash,
+            version: oldReg?.version || cleanedIns.version || 1,
+          });
+        }
+
+        await tx.table('registerRecords').clear();
+        const nextRegs = [...preservedOtherRegs, ...Array.from(regByKey.values())];
+        if (nextRegs.length > 0) {
+          await tx.table('registerRecords').bulkPut(nextRegs);
+        }
+        if (insUpdates.length > 0) {
+          await tx.table('inspections').bulkPut(insUpdates);
+        }
+
+        // Supersede un-executed v4 draft batches so users re-analyze cleanly with v5 keys
+        const batches = (await tx.table('importBatches').toArray()) as ImportBatchRecord[];
+        const staleDrafts = batches
+          .filter((b) => b.importStatus === 'analyzed' || b.importStatus === 'executing')
+          .map((b) => ({
+            ...b,
+            importStatus: 'failed' as const,
+            errorMessage: 'Superseded by v5 Smart Key & blank-sentinel upgrade — please re-analyze file.',
+          }));
+        if (staleDrafts.length > 0) {
+          await tx.table('importBatches').bulkPut(staleDrafts);
         }
       });
   }

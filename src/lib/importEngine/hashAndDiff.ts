@@ -1,4 +1,7 @@
-import { computeBusinessContentHash, normalizeWhitespaceCollapse } from './normalizer';
+import {
+  computeBusinessContentHash,
+  normalizeBlankSentinel,
+} from './normalizer';
 import type {
   CanonicalImprovementBusinessData,
   CellPresence,
@@ -148,8 +151,8 @@ export function resolveEffectiveMergedBusinessData(params: {
   for (const field of scalarKeys) {
     const pKey = keyToPresence[field] || field;
     const presence = params.presenceMap[pKey] || 'present';
-    const incomingVal = params.incoming[field];
-    const existingVal = params.existing[field];
+    const incomingVal = normalizeBlankSentinel(params.incoming[field]);
+    const existingVal = normalizeBlankSentinel(params.existing[field]);
 
     if (presence === 'missing_column') {
       continue;
@@ -161,7 +164,9 @@ export function resolveEffectiveMergedBusinessData(params: {
         blankPreservedFields.push(field);
       }
     } else if (incomingVal) {
-      merged[field] = incomingVal;
+      merged[field] = params.incoming[field];
+    } else if (params.existing[field] !== '') {
+      merged[field] = '';
     }
   }
 
@@ -229,16 +234,18 @@ export function computeFieldLevelDiffs(params: {
 
   for (const spec of COMPARABLE_FIELDS) {
     const presence = params.presenceMap[spec.presenceKey] || 'missing_column';
-    const oldVal = spec.format
+    const rawOldVal = spec.format
       ? spec.format(params.existing)
       : String(params.existing[spec.key] ?? '');
-    const newVal = spec.format
+    const rawNewVal = spec.format
       ? spec.format(params.effectiveMerged)
       : String(params.effectiveMerged[spec.key] ?? '');
+    const oldVal = spec.format ? rawOldVal : normalizeBlankSentinel(rawOldVal);
+    const newVal = spec.format ? rawNewVal : normalizeBlankSentinel(rawNewVal);
 
     const equal = spec.compareEqual
       ? spec.compareEqual(params.existing, params.effectiveMerged)
-      : normalizeWhitespaceCollapse(oldVal) === normalizeWhitespaceCollapse(newVal);
+      : oldVal === newVal;
 
     let status: FieldDiffStatus = 'unchanged';
     if (preservedSet.has(spec.key as string) || preservedSet.has(spec.presenceKey)) {

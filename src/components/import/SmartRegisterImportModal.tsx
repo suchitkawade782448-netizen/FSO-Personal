@@ -1,11 +1,14 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, FileSpreadsheet, RefreshCw, X } from 'lucide-react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { AlertTriangle, Check, CheckCircle2, FileSpreadsheet, RefreshCw, X } from 'lucide-react';
 import ModalPortal from '@/components/ui/ModalPortal';
+import { db } from '@/lib/db';
 import { buildWorkbookBlobFromRows, OFFICIAL_REGISTER_HEADERS } from '@/lib/excelEngine';
 import {
   analyzeExcelImportUpload,
+  bulkSetModifiedResolution,
   discardAnalyzedBatch,
   revalidateStaleConflictsForBatch,
 } from '@/lib/importEngine/analyzer';
@@ -21,8 +24,6 @@ import type { ParsedImprovementRegisterResult } from '@/lib/registerParser';
 import type { RegisterImportSummary } from '@/lib/registerSync';
 import ImportAnalysisDashboard from './ImportAnalysisDashboard';
 import ImportExecutionSummary from './ImportExecutionSummary';
-import PreviousFileWarningBanner from './PreviousFileWarningBanner';
-import WorksheetAndColumnMapper from './WorksheetAndColumnMapper';
 
 export interface SmartRegisterImportModalProps {
   file?: File;
@@ -73,6 +74,36 @@ export default function SmartRegisterImportModal({
   const effectiveOfficer = skipOfficerSelection
     ? ''
     : (useCustomOfficer ? customOfficer : selectedOfficer).trim();
+
+  const liveModifiedCounts = useLiveQuery(async () => {
+    if (!batch?.id) return { accepted: 0, keepExisting: 0, pending: 0 };
+    const modRows = await db.importStagingRecords
+      .where('[batchId+classification]')
+      .equals([batch.id, 'MODIFIED_RECORD'])
+      .toArray();
+    let accepted = 0;
+    let keepExisting = 0;
+    let pending = 0;
+    for (const r of modRows) {
+      if (r.resolution === 'accept_incoming') accepted++;
+      else if (r.resolution === 'keep_existing') keepExisting++;
+      else pending++;
+    }
+    return { accepted, keepExisting, pending };
+  }, [batch?.id, batch?.modifiedRows, tick]);
+
+  const modifiedCounts = liveModifiedCounts ?? {
+    accepted: 0,
+    keepExisting: 0,
+    pending: batch?.modifiedRows || 0,
+  };
+
+  async function handleAcceptAllAndSync() {
+    if (!batch) return;
+    await bulkSetModifiedResolution(batch.id, 'accept_incoming');
+    await refreshBatchFromDb(batch.id);
+    await handleExecuteImport();
+  }
 
   const runPhase1Analysis = useCallback(
     async (opts?: {
@@ -261,18 +292,22 @@ export default function SmartRegisterImportModal({
     <ModalPortal onClose={phase === 'done' ? handleDone : handleDismissDraft} zIndexClass="z-50" ariaLabel="Smart Excel Import Engine">
       <div
         data-tick={tick}
-        className="w-full sm:max-w-3xl bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3.5 max-h-[92dvh] overflow-y-auto pane-scroll overscroll-contain shadow-2xl"
+        className={`w-full sm:max-w-4xl bg-surface rounded-t-2xl sm:rounded-2xl border border-line flex flex-col overflow-hidden overscroll-contain shadow-2xl ${
+          phase === 'preview' || phase === 'executing'
+            ? 'h-[92dvh] sm:h-[88dvh]'
+            : 'max-h-[92dvh]'
+        }`}
       >
-        <div className="flex items-start justify-between gap-2 border-b border-line-subtle pb-2.5">
+        <div className="shrink-0 flex items-center justify-between gap-2 border-b border-line-subtle px-3.5 py-2.5 sm:px-4 sm:py-3 bg-surface">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="p-2 rounded-xl bg-brand-soft text-brand shrink-0">
-              <FileSpreadsheet className="w-5 h-5" />
+            <div className="p-1.5 sm:p-2 rounded-xl bg-brand-soft text-brand shrink-0">
+              <FileSpreadsheet className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm font-bold text-ink truncate">
+              <h3 className="text-xs sm:text-sm font-bold text-ink truncate">
                 Smart Improvement Register Import (.xlsx)
               </h3>
-              <p className="text-[11px] text-ink-muted truncate">
+              <p className="text-[10px] sm:text-[11px] text-ink-muted truncate">
                 {fileName}
                 {workbook ? ` · Sheet "${workbook.selectedSheetName}"` : ''}
                 {batch ? ` · ${batch.totalRows} data rows` : ''}
@@ -291,7 +326,7 @@ export default function SmartRegisterImportModal({
 
         {/* Phase: Analyzing (Web Worker Progress) */}
         {phase === 'analyzing' && (
-          <div className="py-8 space-y-3 text-center">
+          <div className="flex-1 min-h-0 overflow-y-auto pane-scroll p-5 py-10 space-y-3 text-center">
             <div className="inline-flex p-3 rounded-2xl bg-brand-soft text-brand">
               <RefreshCw className="w-6 h-6 animate-spin" />
             </div>
@@ -310,7 +345,7 @@ export default function SmartRegisterImportModal({
 
         {/* Phase: Validation / Parse Error (e.g. legacy binary .xls or corrupted file) */}
         {phase === 'error' && (
-          <div className="space-y-3">
+          <div className="flex-1 min-h-0 overflow-y-auto pane-scroll p-4 space-y-3">
             <div className="p-3.5 rounded-xl bg-danger-bg border border-danger-border text-danger-ink flex items-start gap-2.5 text-xs">
               <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
               <div className="space-y-1">
@@ -330,33 +365,26 @@ export default function SmartRegisterImportModal({
           </div>
         )}
 
-        {/* Phase: Staging Analysis & Diff Preview */}
+        {/* Phase: Sticky Header + Scrollable List + Sticky Footer */}
         {(phase === 'preview' || phase === 'executing') && batch && workbook && mapping && (
           <>
-            {previousBatch && <PreviousFileWarningBanner previousBatch={previousBatch} />}
-
-            {batch.conflictCount > 0 && (
-              <div className="p-3 rounded-xl bg-warning-bg border border-warning-border text-warning-ink flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
-                <div>
-                  <strong>Concurrent Edit Detected:</strong> {batch.conflictCount} record(s) changed in local database after preview. Revalidate before executing.
-                </div>
-                <button
-                  type="button"
-                  onClick={handleRevalidateConflicts}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-surface border border-warning-border text-ink font-semibold cursor-pointer shrink-0"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" /> Re-validate Now
-                </button>
-              </div>
-            )}
-
-            <WorksheetAndColumnMapper
-              sheets={workbook.sheets}
-              selectedSheetName={preferredSheetName || workbook.selectedSheetName}
+            <ImportAnalysisDashboard
+              batch={batch}
+              workbook={workbook}
               mapping={mapping}
+              previousBatch={previousBatch}
+              preferredSheetName={preferredSheetName}
               manualOverrides={manualOverrides}
               saveMappingProfile={saveMappingProfile}
               busy={phase === 'executing'}
+              errorMsg={errorMsg}
+              selectedOfficer={selectedOfficer}
+              customOfficer={customOfficer}
+              useCustomOfficer={useCustomOfficer}
+              skipOfficerSelection={skipOfficerSelection}
+              fillBlankWithSelected={fillBlankWithSelected}
+              saveCleanExcelToVault={saveCleanExcelToVault}
+              modifiedCounts={modifiedCounts}
               onChangeSheet={(sheetName) => {
                 setPreferredSheetName(sheetName);
                 setManualOverrides({});
@@ -373,17 +401,7 @@ export default function SmartRegisterImportModal({
                   saveProfile: saveMappingProfile,
                 })
               }
-            />
-
-            <ImportAnalysisDashboard
-              batch={batch}
-              initialOfficerName={initialOfficerName}
-              selectedOfficer={selectedOfficer}
-              customOfficer={customOfficer}
-              useCustomOfficer={useCustomOfficer}
-              skipOfficerSelection={skipOfficerSelection}
-              fillBlankWithSelected={fillBlankWithSelected}
-              saveCleanExcelToVault={saveCleanExcelToVault}
+              onRevalidateConflicts={() => void handleRevalidateConflicts()}
               onChangeSelectedOfficer={setSelectedOfficer}
               onChangeCustomOfficer={setCustomOfficer}
               onChangeUseCustomOfficer={setUseCustomOfficer}
@@ -393,40 +411,64 @@ export default function SmartRegisterImportModal({
               onBatchMutated={() => void refreshBatchFromDb(batch.id)}
             />
 
-            {errorMsg && (
-              <div className="p-2.5 rounded-xl bg-danger-bg border border-danger-border text-danger-ink text-xs">
-                {errorMsg}
-              </div>
-            )}
+            {/* STICKY FOOTER */}
+            <div className="shrink-0 border-t border-line-subtle bg-surface px-3.5 py-2.5 sm:px-4 space-y-1.5">
+              {modifiedCounts.pending > 0 && (
+                <div className="px-2.5 py-1.5 rounded-lg bg-warning-bg/70 border border-warning-border text-warning-ink text-[10px] sm:text-[11px]">
+                  <strong>{modifiedCounts.pending} modified row(s)</strong> pending approval — only accepted changes update saved records unless you click <strong>Accept All Updates &amp; Sync</strong>.
+                </div>
+              )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line-subtle">
-              <div className="text-[11px] text-ink-muted">
-                Ready: +{batch.newRows} insert · {batch.unchangedRows} skip · {batch.modifiedRows} modified
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={phase === 'executing'}
-                  onClick={handleDismissDraft}
-                  className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-line text-ink-secondary cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={
-                    phase === 'executing' ||
-                    mapping.missingMandatoryFields.length > 0 ||
-                    mapping.duplicateTargetConflicts.length > 0
-                  }
-                  onClick={handleExecuteImport}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  {phase === 'executing'
-                    ? 'Committing Atomically...'
-                    : `Execute Smart Sync (${batch.newRows + batch.modifiedRows} active)`}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] text-ink-muted">
+                  {batch.newRows === 0 && modifiedCounts.accepted === 0 && modifiedCounts.pending === 0
+                    ? `All ${batch.unchangedRows} row(s) already in app — 0 inserts.`
+                    : `Ready: +${batch.newRows} add · ${modifiedCounts.accepted} update OK · ${batch.unchangedRows} in app${modifiedCounts.pending > 0 ? ` · ${modifiedCounts.pending} pending` : ''}`}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 ml-auto">
+                  <button
+                    type="button"
+                    disabled={phase === 'executing'}
+                    onClick={handleDismissDraft}
+                    className="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs font-semibold border border-line text-ink-secondary cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  {modifiedCounts.pending > 0 && (
+                    <button
+                      type="button"
+                      disabled={
+                        phase === 'executing' ||
+                        mapping.missingMandatoryFields.length > 0 ||
+                        mapping.duplicateTargetConflicts.length > 0
+                      }
+                      onClick={() => void handleAcceptAllAndSync()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs font-semibold bg-success-bg border border-success-border text-success-ink hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                      Accept All {modifiedCounts.pending} &amp; Sync
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={
+                      phase === 'executing' ||
+                      mapping.missingMandatoryFields.length > 0 ||
+                      mapping.duplicateTargetConflicts.length > 0
+                    }
+                    onClick={handleExecuteImport}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                    {phase === 'executing'
+                      ? 'Committing...'
+                      : batch.newRows === 0 && modifiedCounts.accepted === 0 && modifiedCounts.pending === 0
+                        ? 'Finish (Already Synced)'
+                        : batch.newRows === 0 && modifiedCounts.accepted === 0 && modifiedCounts.pending > 0
+                          ? `Skip Pending (${modifiedCounts.pending})`
+                          : `Execute Smart Sync (+${batch.newRows} add, ${modifiedCounts.accepted} upd)`}
+                  </button>
+                </div>
               </div>
             </div>
           </>
@@ -434,7 +476,9 @@ export default function SmartRegisterImportModal({
 
         {/* Phase: Completed Summary & Reconciliation Report */}
         {phase === 'done' && executionResult && (
-          <ImportExecutionSummary result={executionResult} onDone={handleDone} />
+          <div className="flex-1 min-h-0 overflow-y-auto pane-scroll p-4">
+            <ImportExecutionSummary result={executionResult} onDone={handleDone} />
+          </div>
         )}
       </div>
     </ModalPortal>

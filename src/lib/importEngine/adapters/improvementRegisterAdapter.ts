@@ -2,6 +2,7 @@ import { addDaysISO, daysDiffFromToday, todayISO, uid } from '@/lib/db';
 import { classifyRegisterStage } from '@/lib/registerParser';
 import type { FboShop, InspectionRecord, ShopNoticeStatus } from '@/lib/types';
 import { computeBusinessContentHash, normalizeFssaiDigits, normalizeOfficerDisplayName, normalizeShopNameKey } from '../normalizer';
+import { computeShopAnchor } from '../keyResolver';
 import type { CanonicalImprovementBusinessData } from '../types';
 
 export function stageToNoticeStatus(stage: ReturnType<typeof classifyRegisterStage>): ShopNoticeStatus {
@@ -118,7 +119,28 @@ export function resolveOrCreateShopForImport(params: {
     shop = shopById.get(params.preferredShopId);
   }
   if (!shop && cleanLic) {
-    shop = shopByLic.get(cleanLic);
+    const targetAnchor = computeShopAnchor(canonical.shopName, cleanLic, canonical.wardArea || canonical.address);
+    const byAnchor = targetAnchor ? shopByLic.get(targetAnchor) : undefined;
+    if (byAnchor) {
+      shop = byAnchor;
+    } else {
+      const licCandidate = shopByLic.get(cleanLic);
+      if (licCandidate) {
+        const tKey = normalizeShopNameKey(canonical.shopName);
+        const cKey = normalizeShopNameKey(licCandidate.shopName);
+        const tSlug = tKey.split(' ').filter(Boolean).slice(0, 3).join('-');
+        const cSlug = cKey.split(' ').filter(Boolean).slice(0, 3).join('-');
+        const distinctNamedShops =
+          tKey.length >= 2 &&
+          cKey.length >= 2 &&
+          !tKey.startsWith('fssai ') &&
+          !cKey.startsWith('fssai ') &&
+          tSlug !== cSlug;
+        if (!distinctNamedShops) {
+          shop = licCandidate;
+        }
+      }
+    }
   }
   if (!shop) {
     const targetNameKey = normalizeShopNameKey(canonical.shopName);
@@ -166,7 +188,9 @@ export function resolveOrCreateShopForImport(params: {
       updatedAt: now,
     };
     shopById.set(fresh.id, fresh);
-    if (cleanLic) shopByLic.set(cleanLic, fresh);
+    const freshAnchor = computeShopAnchor(fresh.shopName, cleanLic, fresh.wardArea || fresh.address);
+    if (freshAnchor) shopByLic.set(freshAnchor, fresh);
+    if (cleanLic && !shopByLic.has(cleanLic)) shopByLic.set(cleanLic, fresh);
     shopsList.push(fresh);
     return { shop: fresh, created: true, updated: false };
   }
@@ -188,7 +212,9 @@ export function resolveOrCreateShopForImport(params: {
   };
 
   shopById.set(nextShop.id, nextShop);
-  if (cleanLic) shopByLic.set(cleanLic, nextShop);
+  const nextAnchor = computeShopAnchor(nextShop.shopName, cleanLic, nextShop.wardArea || nextShop.address);
+  if (nextAnchor) shopByLic.set(nextAnchor, nextShop);
+  if (cleanLic && !shopByLic.has(cleanLic)) shopByLic.set(cleanLic, nextShop);
   const idx = shopsList.findIndex((x) => x.id === nextShop.id);
   if (idx >= 0) shopsList[idx] = nextShop;
 

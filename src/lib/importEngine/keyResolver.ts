@@ -15,10 +15,16 @@ function normalizeKeyToken(raw: string): string {
 
 export function computeShopAnchor(shopName: string, fssaiNo: string, address?: string): string {
   const digits = normalizeFssaiDigits(fssaiNo);
+  const shopKey = normalizeShopNameKey(shopName);
   if (digits.length >= 12) {
+    if (shopKey.length >= 2 && !shopKey.startsWith('fssai ')) {
+      const shortSlug = shopKey.split(' ').filter(Boolean).slice(0, 3).join('-');
+      if (shortSlug) {
+        return `lic:${digits}~${shortSlug}`;
+      }
+    }
     return `lic:${digits}`;
   }
-  const shopKey = normalizeShopNameKey(shopName);
   if (shopKey.length >= 2) {
     const wardToken = normalizeKeyToken(address || '')
       .split('-')

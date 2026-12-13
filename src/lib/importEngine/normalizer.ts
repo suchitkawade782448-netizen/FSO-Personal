@@ -34,7 +34,7 @@ export function normalizeMultilineText(val: string | undefined | null): string {
 export function normalizeBlankSentinel(val: string | undefined | null): string {
   const s = normalizeWhitespaceCollapse(val);
   if (!s) return '';
-  if (/^(?:n\/?a|nil|none|-+|null)$/i.test(s)) return '';
+  if (/^(?:n\.?\s*\/?\s*a\.?|nil|none|[-–—]+|null)$/i.test(s)) return '';
   return s;
 }
 
@@ -108,9 +108,10 @@ function readCell(
   if (trimmed === EXPLICIT_CLEAR_TOKEN) {
     return { raw: '', presence: 'present', clearRequested: true };
   }
+  const hasMeaningfulContent = Boolean(normalizeBlankSentinel(trimmed));
   return {
     raw: entry.raw,
-    presence: trimmed ? 'present' : entry.presence,
+    presence: hasMeaningfulContent ? 'present' : 'blank_cell',
     clearRequested: false,
   };
 }
@@ -284,36 +285,36 @@ export function normalizeImprovementRow(input: RawMappedRowInput): NormalizedImp
   }
 
   // If "Status" held free text besides Closed/Open, keep remark synced if Remark empty
-  let finalRemark = normalizeWhitespaceCollapse(remarkCell.raw);
+  let finalRemark = normalizeBlankSentinel(remarkCell.raw);
   if (!finalRemark && closedNormalized.explicitStatusText) {
-    finalRemark = closedNormalized.explicitStatusText;
+    finalRemark = normalizeBlankSentinel(closedNormalized.explicitStatusText);
     presenceMap.remark = presenceMap.remark === 'missing_column' ? closedCell.presence : presenceMap.remark;
   }
 
   const canonical: CanonicalImprovementBusinessData = {
-    srNo: normalizeWhitespaceCollapse(srNoCell.raw),
+    srNo: normalizeBlankSentinel(srNoCell.raw),
     fsoName,
     inspectionDateIso: inspParsed.primaryIso || '',
     shopName: shopName || (fssaiDigits ? `FSSAI ${fssaiDigits}` : ''),
     ownerName: normalizeWhitespaceCollapse(ownerName),
     address: normalizeWhitespaceCollapse(address),
     wardArea: normalizeWhitespaceCollapse(wardArea),
-    fssaiNo: fssaiDigits || rawLicClean,
+    fssaiNo: fssaiDigits || normalizeBlankSentinel(rawLicClean),
     noticeOfflineDateIso: parseRegisterDateCell(noticeOffCell.raw).primaryIso || '',
     noticeOnlineDateIso: parseRegisterDateCell(noticeOnCell.raw).primaryIso || '',
     replyDateIso: replyParsed.primaryIso || '',
     replyPortalUploadDateIso: replyParsed.secondaryIso || '',
-    replyInwardRef: normalizeWhitespaceCollapse(replyParsed.inwardOrFlag),
+    replyInwardRef: normalizeBlankSentinel(replyParsed.inwardOrFlag),
     replyReceived,
     followupDateIso: followupParsed.primaryIso || '',
-    followupDatesText: normalizeWhitespaceCollapse(followupParsed.rawText),
+    followupDatesText: normalizeBlankSentinel(followupParsed.rawText),
     followupRecommendation,
     hearingDateIso: hearingParsed.primaryIso || '',
-    hearingOrder: normalizeWhitespaceCollapse(hearingOrderCell.raw),
-    postInspectionRaw: normalizeWhitespaceCollapse(postInspCell.raw),
-    postRecommendation: normalizeWhitespaceCollapse(postRecCell.raw),
-    suspensionStatus: normalizeWhitespaceCollapse(suspCell.raw),
-    appealStatus: normalizeWhitespaceCollapse(appealCell.raw),
+    hearingOrder: normalizeBlankSentinel(hearingOrderCell.raw),
+    postInspectionRaw: normalizeBlankSentinel(postInspCell.raw),
+    postRecommendation: normalizeBlankSentinel(postRecCell.raw),
+    suspensionStatus: normalizeBlankSentinel(suspCell.raw),
+    appealStatus: normalizeBlankSentinel(appealCell.raw),
     finalRemark,
     closedOnFoscos,
     customColumns,
@@ -371,25 +372,25 @@ export function buildCanonicalFromEntities(
     ownerName: normalizeWhitespaceCollapse(shop?.ownerName),
     address: normalizeWhitespaceCollapse(shop?.address),
     wardArea: normalizeWhitespaceCollapse(shop?.wardArea),
-    fssaiNo: normalizeWhitespaceCollapse(shop?.fssaiNo),
+    fssaiNo: normalizeBlankSentinel(shop?.fssaiNo),
     noticeOfflineDateIso: ins.noticeOfflineDate || '',
     noticeOnlineDateIso: ins.noticeOnlineDate || '',
     replyDateIso: ins.answersReceivedDate || '',
     replyPortalUploadDateIso: normalizeWhitespaceCollapse(extra.replyPortalUploadDateIso),
-    replyInwardRef: normalizeWhitespaceCollapse(ins.replyInwardRef),
+    replyInwardRef: normalizeBlankSentinel(ins.replyInwardRef),
     replyReceived: Boolean(
-      ins.replyReceivedFlag || ins.answersReceivedDate || ins.replyInwardRef?.trim()
+      ins.replyReceivedFlag || ins.answersReceivedDate || normalizeBlankSentinel(ins.replyInwardRef)
     ),
     followupDateIso: ins.reinspectionCompletedDate || '',
-    followupDatesText: normalizeWhitespaceCollapse(ins.followupDatesText),
+    followupDatesText: normalizeBlankSentinel(ins.followupDatesText),
     followupRecommendation: normalizeBlankSentinel(ins.followupRecommendation),
     hearingDateIso: ins.hearingDate || '',
-    hearingOrder: normalizeWhitespaceCollapse(ins.hearingOrder),
-    postInspectionRaw: normalizeWhitespaceCollapse(ins.postInspectionDate),
-    postRecommendation: normalizeWhitespaceCollapse(ins.postRecommendation),
-    suspensionStatus: normalizeWhitespaceCollapse(ins.suspensionStatus),
-    appealStatus: normalizeWhitespaceCollapse(ins.appealStatus),
-    finalRemark: normalizeWhitespaceCollapse(ins.finalRemark),
+    hearingOrder: normalizeBlankSentinel(ins.hearingOrder),
+    postInspectionRaw: normalizeBlankSentinel(ins.postInspectionDate),
+    postRecommendation: normalizeBlankSentinel(ins.postRecommendation),
+    suspensionStatus: normalizeBlankSentinel(ins.suspensionStatus),
+    appealStatus: normalizeBlankSentinel(ins.appealStatus),
+    finalRemark: normalizeBlankSentinel(ins.finalRemark),
     closedOnFoscos: Boolean(
       ins.closedOnFoscos ||
         ins.outcome === 'clean' ||
@@ -407,30 +408,30 @@ export function buildCanonicalFromEntities(
  */
 export function buildComparableHashInput(data: CanonicalImprovementBusinessData): Record<string, unknown> {
   return {
-    srNo: normalizeWhitespaceCollapse(data.srNo),
+    srNo: normalizeBlankSentinel(data.srNo),
     fsoName: normalizeWhitespaceCollapse(data.fsoName).toLowerCase(),
     inspectionDateIso: data.inspectionDateIso || '',
     shopName: normalizeShopNameKey(data.shopName),
     ownerName: normalizeWhitespaceCollapse(data.ownerName).toLowerCase(),
     address: normalizeWhitespaceCollapse(data.address).toLowerCase(),
     wardArea: normalizeWhitespaceCollapse(data.wardArea).toLowerCase(),
-    fssaiNo: normalizeFssaiDigits(data.fssaiNo) || normalizeWhitespaceCollapse(data.fssaiNo),
+    fssaiNo: normalizeFssaiDigits(data.fssaiNo) || normalizeBlankSentinel(data.fssaiNo),
     noticeOfflineDateIso: data.noticeOfflineDateIso || '',
     noticeOnlineDateIso: data.noticeOnlineDateIso || '',
     replyDateIso: data.replyDateIso || '',
     replyPortalUploadDateIso: data.replyPortalUploadDateIso || '',
-    replyInwardRef: normalizeWhitespaceCollapse(data.replyInwardRef),
+    replyInwardRef: normalizeBlankSentinel(data.replyInwardRef),
     replyReceived: Boolean(data.replyReceived),
     followupDateIso: data.followupDateIso || '',
-    followupDatesText: normalizeWhitespaceCollapse(data.followupDatesText).toLowerCase(),
-    followupRecommendation: normalizeWhitespaceCollapse(data.followupRecommendation).toLowerCase(),
+    followupDatesText: normalizeBlankSentinel(data.followupDatesText).toLowerCase(),
+    followupRecommendation: normalizeBlankSentinel(data.followupRecommendation).toLowerCase(),
     hearingDateIso: data.hearingDateIso || '',
-    hearingOrder: normalizeWhitespaceCollapse(data.hearingOrder).toLowerCase(),
-    postInspectionRaw: normalizeWhitespaceCollapse(data.postInspectionRaw).toLowerCase(),
-    postRecommendation: normalizeWhitespaceCollapse(data.postRecommendation).toLowerCase(),
-    suspensionStatus: normalizeWhitespaceCollapse(data.suspensionStatus).toLowerCase(),
-    appealStatus: normalizeWhitespaceCollapse(data.appealStatus).toLowerCase(),
-    finalRemark: normalizeWhitespaceCollapse(data.finalRemark).toLowerCase(),
+    hearingOrder: normalizeBlankSentinel(data.hearingOrder).toLowerCase(),
+    postInspectionRaw: normalizeBlankSentinel(data.postInspectionRaw).toLowerCase(),
+    postRecommendation: normalizeBlankSentinel(data.postRecommendation).toLowerCase(),
+    suspensionStatus: normalizeBlankSentinel(data.suspensionStatus).toLowerCase(),
+    appealStatus: normalizeBlankSentinel(data.appealStatus).toLowerCase(),
+    finalRemark: normalizeBlankSentinel(data.finalRemark).toLowerCase(),
     closedOnFoscos: Boolean(data.closedOnFoscos),
     customColumns: Object.fromEntries(
       Object.entries(data.customColumns || {})

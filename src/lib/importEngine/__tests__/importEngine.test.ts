@@ -1,9 +1,10 @@
 import 'fake-indexeddb/auto';
 import { createHash } from 'node:crypto';
 import ExcelJS from 'exceljs';
+import Dexie from 'dexie';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { buildFullRestoreZipBlob, encryptBytesWithPassword, restoreFullMobileBackup } from '@/lib/backupEngine';
-import { db } from '@/lib/db';
+import { db, FsoAssistantDB } from '@/lib/db';
 import { OFFICIAL_REGISTER_HEADERS } from '@/lib/excelEngine';
 import {
   analyzeExcelImportUpload,
@@ -16,6 +17,10 @@ import {
 import { parseExcelWorkbookForImport } from '@/lib/importEngine/excelParser';
 import { executeImportBatch, reconcileDeferredStagingItems } from '@/lib/importEngine/executor';
 import { sha256HexSync } from '@/lib/importEngine/fileHasher';
+import {
+  getImprovementRegisterResetPreview,
+  masterDeleteImprovementRegister,
+} from '@/lib/importEngine/masterReset';
 import { buildImportBatchReportWorkbook } from '@/lib/importEngine/reportExporter';
 import { saveFullRegisterEntry } from '@/lib/registerSync';
 
@@ -488,5 +493,346 @@ describe('Universal Smart Excel Import Engine', () => {
     expect(restoreRes.inspections).toBe(3);
     expect(await db.registerRecords.count()).toBe(3);
     expect(await db.inspections.count()).toBe(3);
+  });
+
+  it('Scenario 9: treats blank sentinels (NA, Na, N/A, Nil, -) as empty strings without false Modified diffs', async () => {
+    // 1. Existing row imported with empty strings in post/hearing columns
+    const rowEmpty = [...makeStandardRow(0)];
+    rowEmpty[11] = ''; // Hearing Order
+    rowEmpty[12] = ''; // Post-Inspection Date
+    rowEmpty[13] = ''; // Recommendation
+    rowEmpty[14] = ''; // Suspension
+    rowEmpty[15] = ''; // Appeal
+
+    const buf1 = await buildXlsxBuffer([...OFFICIAL_REGISTER_HEADERS], [rowEmpty]);
+    const a1 = await analyzeExcelImportUpload({ fileName: 'z3_clean.xlsx', buffer: buf1 });
+    await executeImportBatch({ batchId: a1.batch.id, saveCleanExcelToVault: false });
+
+    // 2. Re-upload with "Na" / "NA" / "Nil" / "-" placeholders in those same empty columns
+    const rowNa = [...makeStandardRow(0)];
+    rowNa[11] = 'Na';
+    rowNa[12] = 'NA';
+    rowNa[13] = 'N/A';
+    rowNa[14] = 'Nil';
+    rowNa[15] = '-';
+
+    const buf2 = await buildXlsxBuffer([...OFFICIAL_REGISTER_HEADERS], [rowNa]);
+    const a2 = await analyzeExcelImportUpload({ fileName: 'z3_with_na.xlsx', buffer: buf2 });
+    expect(a2.batch.modifiedRows).toBe(0);
+    expect(a2.batch.unchangedRows).toBe(1);
+    expect(a2.batch.newRows).toBe(0);
+
+    // 3. Reverse protection: existing real Hearing Order must NOT be cleared by incoming "Na"
+    const bufRealOrder = [...OFFICIAL_REGISTER_HEADERS];
+    const rowWithOrder = [...makeStandardRow(1)];
+    rowWithOrder[11] = 'Order Issued';
+    const b1 = await analyzeExcelImportUpload({
+      fileName: 'real_order.xlsx',
+      buffer: await buildXlsxBuffer(bufRealOrder, [rowWithOrder]),
+    });
+    await executeImportBatch({ batchId: b1.batch.id, saveCleanExcelToVault: false });
+
+    const rowIncomingNa = [...makeStandardRow(1)];
+    rowIncomingNa[11] = 'Na';
+    const b2 = await analyzeExcelImportUpload({
+      fileName: 'na_over_order.xlsx',
+      buffer: await buildXlsxBuffer(bufRealOrder, [rowIncomingNa]),
+    });
+    expect(b2.batch.modifiedRows).toBe(0);
+    expect(b2.batch.unchangedRows).toBe(1);
+  });
+
+  it('Scenario 10: distinguishes distinct shops sharing a copied FSSAI typo while blocking genuine duplicate rows', async () => {
+    const rowRegal = [
+      '173',
+      'P.P.Patil',
+      '08.09.2026',
+      'REGAL HOLIDAY HOMES PRIVATE LIMITED (MUTUSWAMI)\nShop 1, Ward-A',
+      '11516003000049',
+      '10.09.2026',
+      '', '', '', '', '', '', '', '', '', '', '', '',
+    ];
+    const rowBrijwasi = [
+      '174',
+      'P.P.Patil',
+      '08.09.2026',
+      'M/S BRIJWASI SWEETS,MR.PRATIK GOYAL\nShop 2, Ward-A',
+      '11516003000049',
+      '10.09.2026',
+      '', '', '', '', '', '', '', '', '', '', '', '',
+    ];
+    const rowAditi1 = [
+      '305',
+      'H.A.Yeole',
+      '03.12.2026',
+      'aditi veg restaurant\nWard-B',
+      '11517003000191',
+      '05.12.2026',
+      '', '', '', '', '', '', '', '', '', '', '', '',
+    ];
+    const rowAditi2 = [
+      '307',
+      'H.A.Yeole',
+      '03.12.2026',
+      'aditi veg restaurant\nWard-B',
+      '11517003000191',
+      '05.12.2026',
+      '', '', '', '', '', '', '', '', '', '', '', '',
+    ];
+
+    const buf = await buildXlsxBuffer([...OFFICIAL_REGISTER_HEADERS], [
+      rowRegal,
+      rowBrijwasi,
+      rowAditi1,
+      rowAditi2,
+    ]);
+    const a1 = await analyzeExcelImportUpload({ fileName: 'z3_collisions.xlsx', buffer: buf });
+    expect(a1.batch.newRows).toBe(2);
+    expect(a1.batch.duplicateRows).toBe(2);
+
+    const newItems = (await queryBatchStagingPage({ batchId: a1.batch.id, category: 'NEW_RECORD' })).items;
+    expect(newItems.some((r) => r.warnings.some((w) => w.includes('Shared FSSAI 11516003000049')))).toBe(true);
+
+    const exec = await executeImportBatch({ batchId: a1.batch.id, saveCleanExcelToVault: false });
+    expect(exec.insertedRecords).toBe(2);
+    expect(exec.duplicateBlocked).toBe(2);
+
+    // Ensure both Regal Holiday Homes and Brijwasi Sweets remain separate shops & records
+    const shops = await db.shops.toArray();
+    expect(shops).toHaveLength(2);
+    expect(shops.some((s) => s.shopName.includes('REGAL HOLIDAY HOMES'))).toBe(true);
+    expect(shops.some((s) => s.shopName.includes('BRIJWASI SWEETS'))).toBe(true);
+
+    // Re-uploading preserves 2 unchanged + catches only the 2 repeated aditi veg restaurant rows
+    const a2 = await analyzeExcelImportUpload({ fileName: 'z3_collisions_reupload.xlsx', buffer: buf });
+    expect(a2.batch.newRows).toBe(0);
+    expect(a2.batch.unchangedRows).toBe(2);
+    expect(a2.batch.modifiedRows).toBe(0);
+    expect(a2.batch.duplicateRows).toBe(2);
+  });
+
+  it('Scenario 11: v4 -> v5 Dexie upgrade cleans NA sentinels, re-keys natural composite keys, and cancels stale drafts', async () => {
+    const testDbName = `TestMigrationV4toV5_${Date.now()}`;
+    await Dexie.delete(testDbName);
+
+    const legacyV4 = new Dexie(testDbName);
+    legacyV4.version(4).stores({
+      profile: 'id',
+      shops: 'id, shopName, fssaiNo, wardArea, noticeStatus, assignedFsoName, taggedToFsoName, businessKey, createdAt, updatedAt',
+      files: 'id, shopId, linkedEntityType, linkedEntityId, docCategory, fileName, sha256Hash, createdAt',
+      inspections:
+        'id, shopId, visitDate, outcome, source, assignedFsoName, taggedToFsoName, closedOnFoscos, noticeDueDate, reinspectionDueDate, [registerType+businessKey], businessKey, createdAt, updatedAt',
+      samples: 'id, shopId, sampleCode, sampleType, status, sampleDate, labReportDueDate, sec77LimitDate, createdAt, updatedAt',
+      cases: 'id, shopId, sampleId, caseType, nextHearingDate, status, createdAt, updatedAt',
+      templates: 'id, templateType, createdAt, updatedAt',
+      registerRecords:
+        '&id, &[registerType+businessKey], registerType, entityTable, entityId, shopId, contentHash, version, lastImportBatchId, updatedAt',
+      importBatches: '&id, registerType, fileHash, fileName, importStatus, importedBy, importedAt',
+      importStagingRecords: '&id, batchId, [batchId+classification], [batchId+resolution], businessKey, createdAt',
+      recordChangeHistory: '&id, [registerType+businessKey], importBatchId, entityId, action, changedBy, changedAt',
+      registerColumnMappings: '&id, &[registerType+headerSignature], registerType, updatedAt',
+    });
+    await legacyV4.open();
+
+    const now = Date.now();
+    await legacyV4.table('shops').put({
+      id: 'shop_v4_1',
+      shopName: 'M/S PANCHVATI BAKERY',
+      ownerName: '',
+      fssaiNo: '11517003000230',
+      phone: '',
+      address: 'Ward-A',
+      wardArea: 'Ward-A',
+      category: 'General',
+      noticeStatus: 'notice_sent',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await legacyV4.table('inspections').put({
+      id: 'ins_v4_1',
+      shopId: 'shop_v4_1',
+      visitDate: '2026-04-02',
+      outcome: 'improvement_notice',
+      source: 'excel_register',
+      hearingOrder: 'Na',
+      postInspectionDate: 'NA',
+      postRecommendation: 'Nil',
+      suspensionStatus: 'NA',
+      appealStatus: '-',
+      findings: '',
+      assignedFsoName: 'P.P.Patil',
+      registerType: 'improvement_register',
+      businessKey: 'lic:11517003000230::2026-04-02',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await legacyV4.table('registerRecords').put({
+      id: 'reg_ins_v4_1',
+      registerType: 'improvement_register',
+      businessKey: 'lic:11517003000230::2026-04-02',
+      keyTier: 'natural_composite',
+      entityTable: 'inspections',
+      entityId: 'ins_v4_1',
+      shopId: 'shop_v4_1',
+      businessData: {
+        srNo: '',
+        fsoName: 'P.P.Patil',
+        inspectionDateIso: '2026-04-02',
+        shopName: 'M/S PANCHVATI BAKERY',
+        ownerName: '',
+        address: 'Ward-A',
+        wardArea: 'Ward-A',
+        fssaiNo: '11517003000230',
+        noticeOfflineDateIso: '',
+        noticeOnlineDateIso: '',
+        replyDateIso: '',
+        replyPortalUploadDateIso: '',
+        replyInwardRef: '',
+        replyReceived: false,
+        followupDateIso: '',
+        followupDatesText: '',
+        followupRecommendation: '',
+        hearingDateIso: '',
+        hearingOrder: 'Na',
+        postInspectionRaw: 'NA',
+        postRecommendation: 'Nil',
+        suspensionStatus: 'NA',
+        appealStatus: '-',
+        finalRemark: '',
+        closedOnFoscos: false,
+        customColumns: {},
+      },
+      contentHash: 'stale_v4_hash',
+      version: 2,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await legacyV4.table('importBatches').put({
+      id: 'batch_draft_v4',
+      registerType: 'improvement_register',
+      fileName: 'old.xlsx',
+      fileHash: 'abc',
+      sheetName: 'Sheet1',
+      totalRows: 1,
+      newRows: 0,
+      unchangedRows: 0,
+      modifiedRows: 1,
+      duplicateRows: 0,
+      invalidRows: 0,
+      reviewRequiredRows: 1,
+      absentExistingCount: 0,
+      conflictCount: 0,
+      importedBy: 'P.P.Patil',
+      importedAt: now,
+      importStatus: 'analyzed',
+    });
+    legacyV4.close();
+
+    // Open with real FsoAssistantDB v5 to trigger version(5).upgrade
+    const upgraded = new FsoAssistantDB(testDbName);
+    await upgraded.open();
+    const migratedReg = await upgraded.registerRecords.toArray();
+    const migratedIns = await upgraded.inspections.get('ins_v4_1');
+    const migratedDraft = await upgraded.importBatches.get('batch_draft_v4');
+
+    expect(migratedReg).toHaveLength(1);
+    expect(migratedReg[0].businessKey).toBe('lic:11517003000230~panchvati-bakery::2026-04-02');
+    expect(migratedReg[0].version).toBe(2);
+    expect(migratedReg[0].businessData.hearingOrder).toBe('');
+    expect(migratedReg[0].businessData.postInspectionRaw).toBe('');
+    expect(migratedReg[0].businessData.suspensionStatus).toBe('');
+    expect(migratedIns?.hearingOrder).toBe('');
+    expect(migratedIns?.businessKey).toBe('lic:11517003000230~panchvati-bakery::2026-04-02');
+    expect(migratedDraft?.importStatus).toBe('failed');
+
+    upgraded.close();
+    await Dexie.delete(testDbName);
+  });
+
+  it('Scenario 12: Master Delete clears register rows, keys, batches & archived Excel while preserving protected PDFs, samples & cases', async () => {
+    const rows = Array.from({ length: 4 }, (_, i) => makeStandardRow(i));
+    const buf = await buildXlsxBuffer([...OFFICIAL_REGISTER_HEADERS], rows);
+    const a1 = await analyzeExcelImportUpload({ fileName: 'reset_target.xlsx', buffer: buf });
+    await executeImportBatch({ batchId: a1.batch.id, saveCleanExcelToVault: false });
+
+    // Simulate an archived Excel copy + a protected Shop PDF Notice + Food Sample on shop[0]
+    const allShops = await db.shops.orderBy('shopName').toArray();
+    const protectedShop = allShops[0];
+    const now = Date.now();
+    await db.files.put({
+      id: 'file_excel_arc',
+      shopId: null,
+      linkedEntityType: 'general',
+      fileName: 'reset_target.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      fileExt: 'xlsx',
+      sizeBytes: 100,
+      docCategory: 'excel_register',
+      extractedText: '',
+      extractedMeta: { guessedCategory: 'excel_register' },
+      blob: new Blob([new Uint8Array([1, 2, 3])]),
+      createdAt: now,
+    });
+    await db.files.put({
+      id: 'file_pdf_notice',
+      shopId: protectedShop.id,
+      linkedEntityType: 'shop',
+      linkedEntityId: protectedShop.id,
+      fileName: 'sec32_notice.pdf',
+      mimeType: 'application/pdf',
+      fileExt: 'pdf',
+      sizeBytes: 100,
+      docCategory: 'notice_sec32',
+      extractedText: '',
+      extractedMeta: { guessedCategory: 'notice_sec32' },
+      blob: new Blob([new Uint8Array([4, 5, 6])]),
+      createdAt: now,
+    });
+    await db.samples.put({
+      id: 'smp_keep_1',
+      shopId: protectedShop.id,
+      sampleCode: 'SMP-001',
+      sampleType: 'surveillance',
+      foodItem: 'Milk',
+      quantityText: '500 ml',
+      retailCostRs: 500,
+      sampleDate: '2026-12-10',
+      dispatchDueDate: '2026-12-11',
+      labReportDueDate: '2026-12-24',
+      sec77LimitDate: '2027-06-10',
+      status: 'dispatched',
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const preview = await getImprovementRegisterResetPreview();
+    expect(preview.excelRegisterRows).toBe(4);
+    expect(preview.archivedExcelFiles).toBe(1);
+    expect(preview.autoCreatedEmptyShops).toBe(3);
+    expect(preview.protectedShopsKept).toBe(1);
+    expect(preview.protectedDocsCount).toBe(1);
+    expect(preview.protectedSamplesCount).toBe(1);
+
+    const resetRes = await masterDeleteImprovementRegister();
+    expect(resetRes.deletedInspections).toBe(4);
+    expect(resetRes.deletedRegisterKeys).toBe(4);
+    expect(resetRes.deletedExcelFiles).toBe(1);
+    expect(resetRes.deletedEmptyShops).toBe(3);
+    expect(resetRes.preservedShops).toBe(1);
+
+    // Remaining state: 0 inspections/keys/batches, 1 protected Shop Folder + PDF + Sample preserved
+    expect(await db.inspections.count()).toBe(0);
+    expect(await db.registerRecords.count()).toBe(0);
+    expect(await db.importBatches.count()).toBe(0);
+    expect(await db.shops.count()).toBe(1);
+    expect(await db.files.get('file_pdf_notice')).toBeDefined();
+    expect(await db.files.get('file_excel_arc')).toBeUndefined();
+    expect(await db.samples.get('smp_keep_1')).toBeDefined();
+
+    // Fresh upload after Master Delete treats all 4 rows cleanly as New without previous-file warning
+    const aAfter = await analyzeExcelImportUpload({ fileName: 'reset_target.xlsx', buffer: buf });
+    expect(aAfter.previousBatch).toBeUndefined();
+    expect(aAfter.batch.newRows).toBe(4);
+    expect(aAfter.batch.unchangedRows).toBe(0);
   });
 });

@@ -12,6 +12,7 @@ import {
   Search,
   SlidersHorizontal,
   Tag,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import RegisterRowCard from '@/components/field/RegisterRowCard';
@@ -46,6 +47,10 @@ const RegisterRowEditorModal = dynamic(
 );
 const ImportHistoryDrawer = dynamic(
   () => import('@/components/import/ImportHistoryDrawer'),
+  { ssr: false }
+);
+const MasterDeleteRegisterModal = dynamic(
+  () => import('@/components/import/MasterDeleteRegisterModal'),
   { ssr: false }
 );
 
@@ -97,6 +102,7 @@ export default function ImprovementRegisterPanel({
   } | null>(null);
   const [previewExcelFile, setPreviewExcelFile] = useState<StoredFileMeta | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [masterDeleteOpen, setMasterDeleteOpen] = useState(false);
   const [reportPreviewOpen, setReportPreviewOpen] = useState<{
     scope: 'my' | 'all';
     status: 'all' | 'pending' | 'completed';
@@ -375,6 +381,15 @@ export default function ImprovementRegisterPanel({
               </button>
               <button
                 type="button"
+                onClick={() => setMasterDeleteOpen(true)}
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-danger-bg/50 border border-danger-border/70 text-danger-ink hover:bg-danger-bg cursor-pointer whitespace-nowrap"
+                title="Master Delete — Reset Improvement Register & Upload Fresh Excel"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Master Delete</span>
+              </button>
+              <button
+                type="button"
                 disabled={inspections.length === 0}
                 onClick={() =>
                   setReportPreviewOpen({
@@ -388,7 +403,7 @@ export default function ImprovementRegisterPanel({
                   })
                 }
                 className={`${
-                  registerExcelFiles.length > 0 ? 'col-span-2 sm:col-span-1' : ''
+                  registerExcelFiles.length > 0 ? '' : 'col-span-2 sm:col-span-1'
                 } inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap`}
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
@@ -773,6 +788,21 @@ export default function ImprovementRegisterPanel({
         />
       )}
       {historyOpen && <ImportHistoryDrawer onClose={() => setHistoryOpen(false)} />}
+      {masterDeleteOpen && (
+        <MasterDeleteRegisterModal
+          onClose={() => setMasterDeleteOpen(false)}
+          onResetComplete={(res, openUploadAfter) => {
+            setMasterDeleteOpen(false);
+            setSelectedIds([]);
+            setStatusBanner(
+              `Register reset complete: deleted ${res.deletedInspections} row(s), ${res.deletedExcelFiles} archived Excel file(s), and ${res.deletedEmptyShops} empty shop folder(s).`
+            );
+            if (openUploadAfter && onTriggerUploadRegister) {
+              setTimeout(() => onTriggerUploadRegister(), 80);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

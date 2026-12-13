@@ -12,6 +12,7 @@ interface WorksheetAndColumnMapperProps {
   manualOverrides: Record<number, string | null>;
   saveMappingProfile: boolean;
   busy?: boolean;
+  defaultExpanded?: boolean;
   onChangeSheet: (sheetName: string) => void;
   onChangeColumnTarget: (excelIndex: number, targetField: string | null) => void;
   onToggleSaveMapping: (save: boolean) => void;
@@ -24,13 +25,14 @@ export default function WorksheetAndColumnMapper({
   mapping,
   saveMappingProfile,
   busy = false,
+  defaultExpanded = false,
   onChangeSheet,
   onChangeColumnTarget,
   onToggleSaveMapping,
   onReanalyze,
 }: WorksheetAndColumnMapperProps) {
   const [expanded, setExpanded] = useState(
-    mapping.requiresConfirmation || mapping.unknownColumns.length > 0
+    defaultExpanded || mapping.requiresConfirmation || mapping.unknownColumns.length > 0
   );
   const cfg = getRegisterImportConfig(mapping.registerType);
 

@@ -6,6 +6,7 @@ import {
   resolveOrCreateShopForImport,
 } from './adapters/improvementRegisterAdapter';
 import { resolveEffectiveMergedBusinessData } from './hashAndDiff';
+import { computeShopAnchor } from './keyResolver';
 import { normalizeOfficerDisplayName } from './normalizer';
 import type {
   CanonicalImprovementBusinessData,
@@ -214,8 +215,10 @@ export async function executeImportBatch(
         const shopById = new Map(liveShops.map((s) => [s.id, s]));
         const shopByLic = new Map<string, FboShop>();
         for (const s of liveShops) {
+          const anchor = computeShopAnchor(s.shopName, s.fssaiNo, s.wardArea || s.address);
+          if (anchor) shopByLic.set(anchor, s);
           const lic = (s.fssaiNo || '').replace(/\D/g, '') || s.fssaiNo.replace(/\s+/g, '');
-          if (lic) shopByLic.set(lic, s);
+          if (lic && !shopByLic.has(lic)) shopByLic.set(lic, s);
         }
         const insById = new Map(liveInspections.map((i) => [i.id, i]));
         const insByShop = new Map<string, InspectionRecord[]>();
