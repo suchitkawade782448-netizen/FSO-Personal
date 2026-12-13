@@ -500,7 +500,13 @@ export async function buildCombinedRegisterWorkbookBlob(
   });
   applyThinBorders(s3);
 
-  // Tab 4: Official 18-Column Register Format (Clean & lightweight, zero 450MB bloat)
+  const formatDotDate = (iso?: string): string => {
+    if (!iso) return '';
+    const p = iso.split('-');
+    return p.length === 3 ? `${p[2]}.${p[1]}.${p[0]}` : iso;
+  };
+
+  // Tab 4: Exact Official 18-Column Register Format (Columns A–R, DD.MM.YYYY, zero 450MB bloat)
   const s4 = wb.addWorksheet('18-Col Zone Register');
   s4.columns = [
     { header: 'Sr. No', key: 'sr', width: 8 },
@@ -510,7 +516,7 @@ export async function buildCombinedRegisterWorkbookBlob(
     { header: 'Licence No.', key: 'lic', width: 18 },
     { header: 'Improvement notice Date offline', key: 'noff', width: 16 },
     { header: 'improvement Notic online upload date', key: 'nonl', width: 16 },
-    { header: 'Reply Submitted by FBO Date', key: 'reply', width: 20 },
+    { header: 'Reply Submitted by FBO Date', key: 'reply', width: 22 },
     { header: 'Followup Inspection Date', key: 'fdate', width: 18 },
     { header: 'Reccommndation after Followup inspection', key: 'frec', width: 28 },
     { header: 'Hearing Date IF any', key: 'hdate', width: 14 },
@@ -521,38 +527,50 @@ export async function buildCombinedRegisterWorkbookBlob(
     { header: 'Appel', key: 'app', width: 12 },
     { header: 'Remark', key: 'rem', width: 30 },
     { header: 'Closed on Foscos', key: 'closed', width: 15 },
-    { header: 'Tagged To (Override)', key: 'tagged', width: 18 },
-    { header: 'Entry Source', key: 'src', width: 18 },
   ];
   styleHeaderRow(s4.getRow(1));
   enriched.forEach((item, idx) => {
     const { ins, shop } = item;
-    const firmText = shop
-      ? `${shop.shopName}${shop.ownerName ? `, ${shop.ownerName}` : ''}\n${shop.address || ''}`.trim()
-      : 'Unknown Firm';
+    const raw = ins.extraFields || {};
+    const firmText =
+      raw.rawFirmAndAddress ||
+      (shop
+        ? `${shop.shopName}${shop.ownerName ? `, ${shop.ownerName}` : ''}\n${shop.address || shop.wardArea || ''}`.trim()
+        : 'Unknown Firm');
+    const noff = ins.noticeOfflineDate ? formatDotDate(ins.noticeOfflineDate) : raw.rawNoticeOffline || '';
+    const nonl = ins.noticeOnlineDate ? formatDotDate(ins.noticeOnlineDate) : raw.rawNoticeOnline || '';
+    const reply = ins.answersReceivedDate
+      ? raw.rawReply && !/^(no|n\/a)$/i.test(raw.rawReply.trim()) && raw.rawReply.includes(formatDotDate(ins.answersReceivedDate))
+        ? raw.rawReply
+        : `${formatDotDate(ins.answersReceivedDate)}${ins.replyInwardRef ? ` (${ins.replyInwardRef})` : ''}`
+      : raw.rawReply || ins.replyInwardRef || (ins.replyReceivedFlag ? 'Yes' : '');
+    const fdate = ins.reinspectionCompletedDate
+      ? raw.rawFollowup && raw.rawFollowup.includes(formatDotDate(ins.reinspectionCompletedDate))
+        ? raw.rawFollowup
+        : formatDotDate(ins.reinspectionCompletedDate)
+      : ins.followupDatesText || raw.rawFollowup || '';
+    const hdate = ins.hearingDate ? formatDotDate(ins.hearingDate) : raw.rawHearingDate || '';
+    const isClosed = Boolean(ins.closedOnFoscos || ins.outcome === 'clean');
+
     s4.addRow({
       sr: ins.registerSrNo || String(idx + 1),
-      fso: ins.assignedFsoName || item.effFso,
-      idate: formatDisplayDate(ins.visitDate),
+      fso: item.effFso,
+      idate: formatDotDate(ins.visitDate),
       firm: firmText,
       lic: shop?.fssaiNo || '',
-      noff: formatDisplayDate(ins.noticeOfflineDate),
-      nonl: formatDisplayDate(ins.noticeOnlineDate),
-      reply: ins.answersReceivedDate
-        ? formatDisplayDate(ins.answersReceivedDate)
-        : ins.replyInwardRef || (ins.replyReceivedFlag ? 'Yes' : ''),
-      fdate: ins.followupDatesText || (ins.reinspectionCompletedDate ? formatDisplayDate(ins.reinspectionCompletedDate) : ''),
-      frec: ins.followupRecommendation || '',
-      hdate: ins.hearingDate ? formatDisplayDate(ins.hearingDate) : 'NA',
-      hord: ins.hearingOrder || 'NA',
-      postd: ins.postInspectionDate || 'NA',
-      prec: ins.postRecommendation || 'NA',
-      susp: ins.suspensionStatus || 'NA',
-      app: ins.appealStatus || 'NA',
-      rem: ins.finalRemark || ins.notes || '',
-      closed: ins.closedOnFoscos ? 'Yes' : '',
-      tagged: ins.taggedToFsoName || '',
-      src: formatSourceLabel(ins.source),
+      noff,
+      nonl,
+      reply,
+      fdate,
+      frec: ins.followupRecommendation || raw.rawFollowupRec || '',
+      hdate,
+      hord: ins.hearingOrder || raw.rawHearingOrder || '',
+      postd: ins.postInspectionDate || raw.rawPostInspection || '',
+      prec: ins.postRecommendation || raw.rawPostRec || '',
+      susp: ins.suspensionStatus || raw.rawSuspension || '',
+      app: ins.appealStatus || raw.rawAppeal || '',
+      rem: ins.finalRemark || raw.rawRemark || ins.notes || '',
+      closed: isClosed ? 'Yes' : '',
     });
   });
   applyThinBorders(s4);

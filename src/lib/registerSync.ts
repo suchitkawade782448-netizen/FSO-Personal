@@ -207,13 +207,31 @@ export async function importImprovementRegisterToDb(
       const lookupKey = `${shop.id}::${visitDate}`;
       const existingIns = inspByKey.get(lookupKey);
 
+      const isNonEmptyText = (s?: string) => Boolean(s && !/^(n\/?a|nil|none)$/i.test(s.trim()));
       const summaryNotes = [
-        row.followupRecommendation,
-        row.finalRemark,
-        row.hearingOrder ? `Hearing: ${row.hearingOrder}` : '',
+        isNonEmptyText(row.followupRecommendation) ? row.followupRecommendation : '',
+        isNonEmptyText(row.finalRemark) ? row.finalRemark : '',
+        isNonEmptyText(row.hearingOrder) ? `Hearing: ${row.hearingOrder}` : '',
       ]
         .filter(Boolean)
         .join(' · ');
+
+      const rawExtra: Record<string, string> = {
+        ...(existingIns?.extraFields || {}),
+        rawFirmAndAddress: row.rawFirmAndAddress,
+        rawNoticeOffline: row.noticeOfflineRaw,
+        rawNoticeOnline: row.noticeOnlineRaw,
+        rawReply: row.replyRaw,
+        rawFollowup: row.followupDatesText,
+        rawFollowupRec: row.followupRecommendation,
+        rawHearingDate: row.hearingDateRaw,
+        rawHearingOrder: row.hearingOrder,
+        rawPostInspection: row.postInspectionRaw,
+        rawPostRec: row.postRecommendation,
+        rawSuspension: row.suspensionStatus,
+        rawAppeal: row.appealStatus,
+        rawRemark: row.finalRemark,
+      };
 
       if (existingIns) {
         const nextSource =
@@ -251,7 +269,8 @@ export async function importImprovementRegisterToDb(
           closedOnFoscos: row.closedOnFoscos || existingIns.closedOnFoscos,
           reinspectionResult: row.closedOnFoscos ? 'complied' : existingIns.reinspectionResult,
           dataQualityNote: row.dataQualityNotes.join('; ') || undefined,
-          notes: existingIns.notes || summaryNotes || 'Imported from Improvement Register Excel',
+          extraFields: rawExtra,
+          notes: existingIns.notes || summaryNotes || '',
           updatedAt: now,
         };
         inspByKey.set(lookupKey, mergedIns);
@@ -263,7 +282,7 @@ export async function importImprovementRegisterToDb(
           shopId: shop.id,
           visitType: 'routine',
           visitDate,
-          notes: summaryNotes || 'Imported from Improvement Register Excel',
+          notes: summaryNotes,
           defects: [],
           outcome: 'notice_sec32',
           source: 'excel_register',
@@ -290,6 +309,7 @@ export async function importImprovementRegisterToDb(
           finalRemark: row.finalRemark || undefined,
           closedOnFoscos: row.closedOnFoscos,
           dataQualityNote: row.dataQualityNotes.join('; ') || undefined,
+          extraFields: rawExtra,
           createdAt: now,
           updatedAt: now,
         };

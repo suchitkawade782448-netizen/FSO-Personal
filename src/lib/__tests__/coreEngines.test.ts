@@ -494,7 +494,13 @@ describe('registerParser & officer tagging workflow', () => {
     expect(parsed!.rows).toHaveLength(2);
     expect(parsed!.rows[0].stage).toBe('reply_received_reinspection_due');
     expect(parsed!.rows[0].replyInwardRef).toBe('89');
+    expect(parsed!.rows[0].hearingOrder).toBe('NA');
+    expect(parsed!.rows[0].postInspectionRaw).toBe('NA');
+    expect(parsed!.rows[0].postRecommendation).toBe('NA');
+    expect(parsed!.rows[0].suspensionStatus).toBe('NA');
+    expect(parsed!.rows[0].appealStatus).toBe('NA');
     expect(parsed!.rows[1].stage).toBe('completed_closed');
+    expect(parsed!.rows[1].rawFirmAndAddress).toBe('Beta Foods\nWard-F/S');
 
     // Officer tagging & alert filtering
     const otherFsoInspection = {
