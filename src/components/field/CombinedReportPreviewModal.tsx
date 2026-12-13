@@ -9,6 +9,7 @@ import {
   Pencil,
   Plus,
   Search,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import RegisterRowEditorModal from '@/components/field/RegisterRowEditorModal';
@@ -51,6 +52,7 @@ export default function CombinedReportPreviewModal({
   const [scope, setScope] = useState<'my' | 'all'>(initialScope);
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'completed'>(initialStatusFilter);
   const [search, setSearch] = useState('');
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [downloading, setDownloading] = useState<'exact' | 'summary' | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [rowModal, setRowModal] = useState<
@@ -160,7 +162,7 @@ export default function CombinedReportPreviewModal({
       alignClass="items-end sm:items-center justify-center p-0 sm:p-4"
       ariaLabel="Combined Improvement Register Preview"
     >
-      <div className="w-full max-w-6xl bg-surface rounded-t-2xl sm:rounded-2xl border border-line overflow-hidden flex flex-col max-h-[94dvh] sm:max-h-[92dvh] shadow-2xl">
+      <div className="w-full max-w-6xl bg-surface rounded-none sm:rounded-2xl border-0 sm:border border-line overflow-hidden flex flex-col h-[100dvh] sm:h-auto sm:max-h-[92dvh] shadow-2xl">
         {/* Top Modal Header */}
         <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-line-subtle bg-surface-muted flex items-start justify-between gap-2 shrink-0">
           <div className="min-w-0">
@@ -168,7 +170,7 @@ export default function CombinedReportPreviewModal({
               <FileSpreadsheet className="w-4 h-4 text-brand shrink-0" />
               <span className="truncate">Combined Improvement Register Preview ({totalColCount}-Col)</span>
             </h3>
-            <p className="text-[11px] text-ink-muted mt-0.5 line-clamp-2">
+            <p className="hidden sm:block text-[11px] text-ink-muted mt-0.5 line-clamp-2">
               Combines Excel Register + Manual Visits + Uploaded PDFs/Word + Cases Assigned to You. Review any row or edit before downloading.
             </p>
           </div>
@@ -185,7 +187,34 @@ export default function CombinedReportPreviewModal({
         {/* Scope, Status Filters & Download Controls */}
         <div className="p-2.5 sm:p-3 sm:px-4 border-b border-line-subtle space-y-2 text-xs bg-surface shrink-0">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+            {/* Search + Mobile Filters Toggle */}
+            <div className="flex items-center gap-1.5 lg:hidden">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Filter firm, licence, FSO..."
+                  className="w-full pl-8 pr-2.5 py-1.5 rounded-xl border border-line bg-surface-muted text-ink text-xs"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileFiltersOpen((prev) => !prev)}
+                aria-expanded={mobileFiltersOpen}
+                className={`sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer shrink-0 ${
+                  mobileFiltersOpen || scope !== 'my' || statusFilter !== 'all'
+                    ? 'border-brand bg-brand-soft text-brand-ink'
+                    : 'border-line bg-surface-muted text-ink-secondary'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Filters
+              </button>
+            </div>
+
+            <div className={`${mobileFiltersOpen ? 'flex flex-wrap' : 'hidden'} sm:flex sm:flex-wrap items-center gap-1.5`}>
               <div className="inline-flex p-0.5 rounded-xl bg-surface-muted border border-line-subtle">
                 <button
                   type="button"
@@ -239,7 +268,7 @@ export default function CombinedReportPreviewModal({
             </div>
 
             <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-1.5 sm:gap-2">
-              <div className="relative w-full sm:w-44">
+              <div className="relative hidden lg:block w-44">
                 <Search className="w-3.5 h-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"

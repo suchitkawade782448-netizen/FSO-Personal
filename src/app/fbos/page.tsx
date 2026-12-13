@@ -244,6 +244,7 @@ function FbosCabinetInner() {
     searchParams.get('view') === 'register' ? 'register' : 'folders'
   );
   const [mobileDetailOpen, setMobileDetailOpen] = useState(() => Boolean(initialShopId));
+  const [uploadPanelOpen, setUploadPanelOpen] = useState(false);
   const [pendingRegisterImport, setPendingRegisterImport] = useState<{
     parsed: ParsedImprovementRegisterResult;
     fileName: string;
@@ -635,71 +636,56 @@ function FbosCabinetInner() {
   const hideMobileListHeader = viewMode === 'folders' && mobileDetailOpen && Boolean(selectedShop);
 
   return (
-    <div className="space-y-3 lg:h-full lg:flex lg:flex-col lg:gap-3 lg:space-y-0 lg:min-h-0">
-      <section className={`shrink-0 fso-card rounded-2xl p-3 sm:p-3.5 space-y-2.5 ${hideMobileListHeader ? 'hidden lg:block' : ''}`}>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-sm sm:text-base font-bold text-ink">
-                {viewMode === 'register'
-                  ? 'Zone Improvement Register & Combined Tracker'
-                  : 'Shop Folders — All PDFs, Notices, Answers & Photos'}
-              </h1>
-              <div className="inline-flex items-center p-0.5 rounded-xl bg-surface-muted border border-line-subtle text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setViewMode('folders')}
-                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
-                    viewMode === 'folders'
-                      ? 'bg-brand text-brand-fg shadow-xs'
-                      : 'text-ink-secondary hover:text-ink'
-                  }`}
-                >
-                  Shop Folders ({shops.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('register')}
-                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
-                    viewMode === 'register'
-                      ? 'bg-brand text-brand-fg shadow-xs'
-                      : 'text-ink-secondary hover:text-ink'
-                  }`}
-                >
-                  Improvement Register ({inspections.length})
-                </button>
-              </div>
-            </div>
-            <p className="text-[11px] sm:text-xs text-ink-muted">
+    <div className="space-y-2.5 lg:h-full lg:flex lg:flex-col lg:gap-2.5 lg:space-y-0 lg:min-h-0">
+      {/* Compact Header Strip */}
+      <section className={`shrink-0 fso-card rounded-2xl p-3 space-y-2 ${hideMobileListHeader ? 'hidden lg:block' : ''}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="text-sm sm:text-base font-bold text-ink truncate">
               {viewMode === 'register'
-                ? 'Pick your FSO name, claim/tag other FSO complaints to your name, track Completed vs Pending, and download your Combined Excel.'
-                : '1. Pick a status tab below → 2. Tap any Shop on the left → 3. Open its PDFs, photos & visit history on the right.'}
+                ? 'Zone Improvement Register'
+                : `Shop Folders (${shops.length})`}
+            </h1>
+            <p className="text-[11px] text-ink-muted hidden sm:block">
+              {viewMode === 'register'
+                ? 'Pick your FSO name, claim/tag cases, and download your Combined Excel.'
+                : 'Tap any Shop to open its PDFs, Notices, Answers, Photos & Visit History.'}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {viewMode === 'register' && (
+              <button
+                type="button"
+                onClick={() => setViewMode('folders')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink cursor-pointer"
+              >
+                &larr; Shop Folders
+              </button>
+            )}
             {duplicateClusters.length > 0 && (
               <button
                 type="button"
                 onClick={handleMergeDuplicates}
-                className="fso-row-card inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-warning-bg text-warning-ink border border-warning-border hover:opacity-90 cursor-pointer"
+                className="fso-row-card inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-warning-bg text-warning-ink border border-warning-border hover:opacity-90 cursor-pointer"
                 title="Combine duplicate shop folders with matching name or FSSAI number"
               >
-                Merge Duplicates ({duplicateClusters.length})
+                Merge ({duplicateClusters.length})
               </button>
             )}
             <button
               type="button"
               onClick={() => importInputRef.current?.click()}
-              className="fso-row-card inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted text-ink border border-line hover:opacity-90 cursor-pointer"
+              className="fso-row-card inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted text-ink border border-line hover:opacity-90 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
-              Import Register / FoSCoS Excel
+              <span className="hidden sm:inline">Import Excel</span>
+              <span className="sm:hidden">Import</span>
             </button>
             <input ref={importInputRef} type="file" accept=".xlsx,.csv" onChange={handleBulkImport} className="hidden" />
             <button
               type="button"
               onClick={openAddShopModal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:-translate-y-0.5 transition-all cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Add Shop
@@ -708,122 +694,119 @@ function FbosCabinetInner() {
         </div>
 
         {importStatus && (
-          <div className="p-2 rounded-xl bg-success-bg border border-success-border text-xs text-success-ink flex items-center justify-between">
+          <div className="p-2 rounded-xl bg-success-bg border border-success-border text-xs text-success-ink flex items-center justify-between gap-2">
             <span>{importStatus}</span>
-            <button type="button" onClick={() => setImportStatus(null)} className="font-semibold hover:underline cursor-pointer">
+            <button type="button" onClick={() => setImportStatus(null)} className="font-semibold hover:underline cursor-pointer shrink-0">
               OK
             </button>
           </div>
         )}
 
         {viewMode === 'folders' && blankOfficerShops.length > 0 && (
-          <div className="p-2.5 rounded-xl bg-warning-bg border border-warning-border text-xs text-warning-ink flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-start gap-2 min-w-0 flex-1">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="p-2 rounded-xl bg-warning-bg border border-warning-border text-[11px] text-warning-ink flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-1.5 min-w-0 flex-1">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <div className="min-w-0">
-                <strong>{blankOfficerShops.length} Shop(s) have Blank FSO Name:</strong>{' '}
+                <strong>{blankOfficerShops.length} Blank FSO Name:</strong>{' '}
                 <span className="font-medium">
-                  {blankOfficerShops.slice(0, 3).map((s) => s.shopName).join(', ')}
-                  {blankOfficerShops.length > 3 ? ` (+${blankOfficerShops.length - 3} more)` : ''}
+                  {blankOfficerShops.slice(0, 2).map((s) => s.shopName).join(', ')}
+                  {blankOfficerShops.length > 2 ? ` (+${blankOfficerShops.length - 2})` : ''}
                 </span>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {officerFilter !== 'unassigned' ? (
-                <button
-                  type="button"
-                  onClick={() => setOfficerFilterOverride('unassigned')}
-                  className="px-2.5 py-1 rounded-lg bg-surface text-ink border border-warning-border font-semibold hover:opacity-90 cursor-pointer text-[11px]"
-                >
-                  Show Flagged ({blankOfficerShops.length})
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setOfficerFilterOverride(myOfficerName ? 'my' : 'all')}
-                  className="px-2.5 py-1 rounded-lg bg-surface text-ink border border-line font-semibold hover:opacity-90 cursor-pointer text-[11px]"
-                >
-                  Back to {myOfficerName || 'All'}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {viewMode === 'folders' && (
-        <div className="flex flex-col lg:flex-row lg:items-center gap-2">
-          <div className="relative flex-1 min-w-0">
-            <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search Shop, FSSAI No., FSO, Area, or words inside PDFs..."
-              className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-line bg-surface-muted text-xs text-ink focus:bg-surface focus:outline-none focus:border-brand"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <select
-              aria-label="Filter shops by FSO officer"
-              value={officerFilter}
-              onChange={(e) => setOfficerFilterOverride(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl border border-line bg-surface-muted text-ink text-xs font-semibold focus:outline-none focus:border-brand cursor-pointer"
+            <button
+              type="button"
+              onClick={() =>
+                setOfficerFilterOverride(officerFilter === 'unassigned' ? (myOfficerName ? 'my' : 'all') : 'unassigned')
+              }
+              className="px-2 py-1 rounded-lg bg-surface text-ink border border-warning-border font-semibold cursor-pointer text-[10px] shrink-0"
             >
-              {myOfficerName && (
-                <option value="my">FSO: {myOfficerName} ({officerCounts.myCount})</option>
-              )}
-              {blankOfficerShops.length > 0 && (
-                <option value="unassigned">
-                  ⚠ Needs FSO Name ({blankOfficerShops.length})
-                </option>
-              )}
-              <option value="all">All Zone ({shops.length})</option>
-              {officerCounts.byOfficer.map((o) => (
-                <option key={o.name} value={o.name}>
-                  {o.name} ({o.count})
-                </option>
-              ))}
-            </select>
-
-            <div className="flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-surface-muted border border-line-subtle text-[11px]">
-            {(
-              [
-                [
-                  'all',
-                  `All (${tabCounts.all})`,
-                  filterTab === 'all',
-                ],
-                [
-                  'action_due',
-                  `Action Due (${tabCounts.actionDue})`,
-                  filterTab === 'action_due' || filterTab === 'notice_sent' || filterTab === 'answers_received',
-                ],
-                [
-                  'clean_closed',
-                  `Clean & Closed (${tabCounts.cleanClosed})`,
-                  filterTab === 'clean_closed' || filterTab === 'none' || filterTab === 'closed',
-                ],
-              ] as [FilterTab, string, boolean][]
-            ).map(([key, label, isActive]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setFilterTabOverride(key)}
-                className={`px-3 py-1.5 rounded-xl font-semibold transition-all duration-200 cursor-pointer ${
-                  isActive
-                    ? 'bg-gradient-to-r from-action-dark to-slate-800 text-action-dark-fg shadow-xs'
-                    : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-            </div>
+              {officerFilter === 'unassigned' ? `Back to ${myOfficerName || 'All'}` : `Show Flagged (${blankOfficerShops.length})`}
+            </button>
           </div>
-        </div>
         )}
       </section>
+
+      {/* Sticky Filter & Search Bar on Mobile so users NEVER scroll back up */}
+      {viewMode === 'folders' && (
+        <section
+          className={`sticky top-[49px] z-20 lg:static shrink-0 fso-card rounded-2xl p-2 sm:p-2.5 space-y-2 bg-surface/95 backdrop-blur-md ${
+            hideMobileListHeader ? 'hidden lg:block' : ''
+          }`}
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center gap-2">
+            <div className="flex items-center gap-1.5 flex-1 min-w-0">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-3.5 h-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search shop, FSSAI, FSO, PDF..."
+                  className="w-full pl-8 pr-2.5 py-1.5 rounded-xl border border-line bg-surface-muted text-xs text-ink focus:bg-surface focus:outline-none focus:border-brand"
+                />
+              </div>
+
+              <select
+                aria-label="Filter shops by FSO officer"
+                value={officerFilter}
+                onChange={(e) => setOfficerFilterOverride(e.target.value)}
+                className="max-w-[140px] sm:max-w-none px-2 py-1.5 rounded-xl border border-line bg-surface-muted text-ink text-[11px] sm:text-xs font-semibold focus:outline-none focus:border-brand cursor-pointer shrink-0"
+              >
+                {myOfficerName && (
+                  <option value="my">{myOfficerName} ({officerCounts.myCount})</option>
+                )}
+                {blankOfficerShops.length > 0 && (
+                  <option value="unassigned">
+                    ⚠ Blank FSO ({blankOfficerShops.length})
+                  </option>
+                )}
+                <option value="all">All Zone ({shops.length})</option>
+                {officerCounts.byOfficer.map((o) => (
+                  <option key={o.name} value={o.name}>
+                    {o.name} ({o.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-3 lg:flex items-center gap-1 p-1 rounded-xl bg-surface-muted border border-line-subtle text-[11px]">
+              {(
+                [
+                  [
+                    'all',
+                    `All (${tabCounts.all})`,
+                    filterTab === 'all',
+                  ],
+                  [
+                    'action_due',
+                    `Due (${tabCounts.actionDue})`,
+                    filterTab === 'action_due' || filterTab === 'notice_sent' || filterTab === 'answers_received',
+                  ],
+                  [
+                    'clean_closed',
+                    `Closed (${tabCounts.cleanClosed})`,
+                    filterTab === 'clean_closed' || filterTab === 'none' || filterTab === 'closed',
+                  ],
+                ] as [FilterTab, string, boolean][]
+              ).map(([key, label, isActive]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setFilterTabOverride(key)}
+                  className={`px-2.5 py-1 rounded-lg font-semibold transition-all duration-200 cursor-pointer truncate ${
+                    isActive
+                      ? 'bg-action-dark text-action-dark-fg shadow-xs'
+                      : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       {viewMode === 'register' ? (
         <div className="lg:flex-1 lg:min-h-0 flex flex-col">
@@ -838,7 +821,7 @@ function FbosCabinetInner() {
       ) : (
       <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
         <div
-          className={`lg:col-span-5 min-w-0 fso-card rounded-2xl p-2.5 space-y-2 max-h-[72dvh] lg:max-h-none lg:h-full overflow-y-auto pane-scroll ${
+          className={`lg:col-span-5 min-w-0 fso-card rounded-2xl p-2.5 space-y-2 lg:h-full lg:overflow-y-auto pane-scroll ${
             mobileDetailOpen && selectedShop ? 'hidden lg:block' : 'block'
           }`}
         >
@@ -939,11 +922,14 @@ function FbosCabinetInner() {
             </div>
           ) : (
             <>
-              {/* Mobile Drill-Down Sticky Back Bar */}
-              <div className="lg:hidden flex items-center justify-between gap-2 pb-2 mb-1 border-b border-line-subtle shrink-0">
+              {/* Mobile Sticky Back + Upload Bar */}
+              <div className="lg:hidden sticky top-[49px] z-20 -mx-3.5 px-3.5 py-2 -mt-1 mb-2 bg-surface/95 backdrop-blur-md flex items-center justify-between gap-2 border-b border-line-subtle shrink-0">
                 <button
                   type="button"
-                  onClick={() => setMobileDetailOpen(false)}
+                  onClick={() => {
+                    setUploadPanelOpen(false);
+                    setMobileDetailOpen(false);
+                  }}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-surface-muted border border-line text-xs font-semibold text-ink hover:border-brand cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5 text-brand" />
@@ -951,11 +937,11 @@ function FbosCabinetInner() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCabinetTab('upload')}
+                  onClick={() => setUploadPanelOpen((v) => !v)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-brand text-brand-fg text-xs font-semibold cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  + Upload Photo / PDF
+                  {uploadPanelOpen ? 'Done' : '+ Upload File'}
                 </button>
               </div>
               <div className="shrink-0 space-y-2.5 border-b border-line-subtle pb-3 mb-2.5 min-w-0">
@@ -1022,11 +1008,15 @@ function FbosCabinetInner() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setCabinetTab('upload')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-brand-soft text-brand-ink border border-brand-border hover:opacity-90 cursor-pointer"
+                    onClick={() => setUploadPanelOpen((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                      uploadPanelOpen
+                        ? 'bg-brand text-brand-fg border-brand'
+                        : 'bg-brand-soft text-brand-ink border-brand-border hover:opacity-90'
+                    }`}
                   >
                     <Upload className="w-3 h-3" />
-                    Upload File
+                    {uploadPanelOpen ? 'Close Upload' : 'Upload File'}
                   </button>
                   <button
                     type="button"
@@ -1093,58 +1083,64 @@ function FbosCabinetInner() {
                 ))}
               </div>
 
-              {/* Internal Shop Cabinet Tabs */}
-              <div className="shrink-0 flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-surface-muted border border-line-subtle mb-2.5 self-start" role="tablist" aria-label="Shop Folder Tabs">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={cabinetTab === 'files'}
-                  onClick={() => setCabinetTab('files')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
-                    cabinetTab === 'files'
-                      ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
-                      : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
-                  }`}
-                >
-                  Saved PDFs &amp; Photos ({selectedFiles.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={cabinetTab === 'visits'}
-                  onClick={() => setCabinetTab('visits')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
-                    cabinetTab === 'visits'
-                      ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
-                      : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
-                  }`}
-                >
-                  Visit History ({selectedInspections.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={cabinetTab === 'upload'}
-                  onClick={() => setCabinetTab('upload')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
-                    cabinetTab === 'upload'
-                      ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
-                      : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
-                  }`}
-                >
-                  + Add Photo / PDF
-                </button>
+              {/* 2 Clean Internal Shop Folder Tabs: Files & Visits (Upload opens directly on toggle) */}
+              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                <div className="inline-flex items-center gap-1 p-1 rounded-2xl bg-surface-muted border border-line-subtle" role="tablist" aria-label="Shop Folder Tabs">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={cabinetTab !== 'visits' && !uploadPanelOpen}
+                    onClick={() => {
+                      setUploadPanelOpen(false);
+                      setCabinetTab('files');
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
+                      cabinetTab !== 'visits' && !uploadPanelOpen
+                        ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                        : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
+                    }`}
+                  >
+                    Files &amp; Photos ({selectedFiles.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={cabinetTab === 'visits' && !uploadPanelOpen}
+                    onClick={() => {
+                      setUploadPanelOpen(false);
+                      setCabinetTab('visits');
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
+                      cabinetTab === 'visits' && !uploadPanelOpen
+                        ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                        : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
+                    }`}
+                  >
+                    Visit History ({selectedInspections.length})
+                  </button>
+                </div>
               </div>
 
-              <div key={cabinetTab} className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pane-scroll pr-1 p-0.5 fso-tab-enter">
-                {cabinetTab === 'files' && (
+              <div key={uploadPanelOpen ? 'upload' : cabinetTab} className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pane-scroll pr-1 p-0.5 fso-tab-enter">
+                {uploadPanelOpen ? (
+                  <div className="space-y-2">
+                    <FileDropzone
+                      shops={shops}
+                      presetShopId={selectedShop.id}
+                      onSaved={() => {
+                        setUploadPanelOpen(false);
+                        setCabinetTab('files');
+                      }}
+                    />
+                  </div>
+                ) : cabinetTab !== 'visits' && (
                   <div className="space-y-3">
                     {selectedFiles.length === 0 ? (
                       <div className="text-xs text-ink-muted p-5 rounded-xl bg-surface-muted border border-line-subtle text-center space-y-2.5">
                         <div>No files uploaded yet. Upload PDFs, Word docs, Excel sheets, or spot photos for this shop.</div>
                         <button
                           type="button"
-                          onClick={() => setCabinetTab('upload')}
+                          onClick={() => setUploadPanelOpen(true)}
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover cursor-pointer"
                         >
                           <Upload className="w-3.5 h-3.5" />
@@ -1215,7 +1211,7 @@ function FbosCabinetInner() {
                   </div>
                 )}
 
-                {cabinetTab === 'visits' && (
+                {!uploadPanelOpen && cabinetTab === 'visits' && (
                   <div className="space-y-2 fso-stagger">
                     {selectedInspections.length === 0 ? (
                       <div className="text-xs text-ink-muted p-4 rounded-xl bg-surface-muted border border-line-subtle text-center">
@@ -1284,10 +1280,6 @@ function FbosCabinetInner() {
                       ))
                     )}
                   </div>
-                )}
-
-                {cabinetTab === 'upload' && (
-                  <FileDropzone shops={shops} presetShopId={selectedShop.id} />
                 )}
               </div>
             </>

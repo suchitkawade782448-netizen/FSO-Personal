@@ -2,11 +2,9 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
-  BarChart3,
   Briefcase,
   CalendarPlus,
   CheckCircle2,
@@ -20,7 +18,6 @@ import {
   Store,
   Trash2,
 } from 'lucide-react';
-import { InspectionStatusDonut, MonthlyActivityBarChart } from '@/components/analytics/FsoCharts';
 import AssigneeSelect from '@/components/field/AssigneeSelect';
 import FileDropzone from '@/components/field/FileDropzone';
 import FilePreviewModal from '@/components/field/FilePreviewModal';
@@ -40,7 +37,6 @@ import {
 import type { FboShop, InspectionRecord, StoredFile } from '@/lib/types';
 
 export default function HomePage() {
-  const router = useRouter();
   const { drafts, updateSection } = useWorkspaceDrafts();
   const profile = useLiveQuery(() => db.profile.get('default'), []);
   const shops = useLiveQuery(() => db.shops.orderBy('shopName').toArray(), [], []);
@@ -50,11 +46,13 @@ export default function HomePage() {
   const cases = useLiveQuery(() => db.cases.orderBy('createdAt').reverse().toArray(), [], []);
 
   const { globalQuery, rightTab } = drafts.home;
+  const effectiveRightTab: 'alerts' | 'deadlines' = rightTab === 'deadlines' ? 'deadlines' : 'alerts';
   const setGlobalQuery = (val: string) => updateSection('home', { globalQuery: val });
-  const setRightTab = (val: 'alerts' | 'deadlines' | 'charts') => updateSection('home', { rightTab: val });
+  const setRightTab = (val: 'alerts' | 'deadlines') => updateSection('home', { rightTab: val });
 
   const [previewFile, setPreviewFile] = useState<StoredFile | null>(null);
   const [captureMode, setCaptureMode] = useState<'upload' | 'manual'>('upload');
+  const [mobileSection, setMobileSection] = useState<'capture' | 'alerts' | 'deadlines'>('capture');
   const [demoBusy, setDemoBusy] = useState(false);
 
   const shopMap = useMemo(() => {
@@ -366,12 +364,15 @@ export default function HomePage() {
 
           <button
             type="button"
-            onClick={() => setRightTab('alerts')}
-            className="group text-left fso-card-interactive bg-surface rounded-2xl border border-line-subtle p-3 hover:border-line flex items-center justify-between gap-2.5 cursor-pointer"
+            onClick={() => {
+              setRightTab('alerts');
+              setMobileSection('alerts');
+            }}
+            className="group text-left fso-card-interactive bg-surface rounded-2xl border border-line-subtle p-2.5 sm:p-3 hover:border-line flex items-center justify-between gap-2.5 cursor-pointer"
           >
             <div className="min-w-0">
               <div className="text-[11px] font-medium text-ink-muted truncate">Visits Due Today</div>
-              <div className="text-xl font-bold text-brand-ink tabular-nums mt-0.5">{alerts.length}</div>
+              <div className="text-lg sm:text-xl font-bold text-brand-ink tabular-nums mt-0.5">{alerts.length}</div>
             </div>
             <span className="w-8 h-8 rounded-xl bg-warning-bg border border-warning-border flex items-center justify-center text-amber-500 group-hover:scale-105 transition-transform shrink-0">
               <AlertTriangle className="w-4 h-4" />
@@ -512,10 +513,69 @@ export default function HomePage() {
         </section>
       </div>
 
-      {/* Main 1080p Single-Screen Split Bento: Left Clean Upload Zone + Inbox, Right Tabbed Radar & Shortcuts */}
+      {/* Sticky Mobile Switcher (< lg) so users never scroll up/down to switch Upload vs Today Alerts */}
+      <div className="lg:hidden sticky top-[49px] z-20 -mx-1 px-1 py-1 bg-canvas/85 backdrop-blur-md">
+        <div
+          className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-surface border border-line-subtle shadow-xs text-[11px]"
+          role="tablist"
+          aria-label="Today Mobile Sections"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileSection === 'capture'}
+            onClick={() => setMobileSection('capture')}
+            className={`px-2 py-1.5 rounded-xl font-semibold transition-all cursor-pointer truncate ${
+              mobileSection === 'capture'
+                ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
+          >
+            Upload / Log
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileSection === 'alerts'}
+            onClick={() => {
+              setMobileSection('alerts');
+              setRightTab('alerts');
+            }}
+            className={`px-2 py-1.5 rounded-xl font-semibold transition-all cursor-pointer truncate ${
+              mobileSection === 'alerts'
+                ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
+          >
+            Due Today ({alerts.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileSection === 'deadlines'}
+            onClick={() => {
+              setMobileSection('deadlines');
+              setRightTab('deadlines');
+            }}
+            className={`px-2 py-1.5 rounded-xl font-semibold transition-all cursor-pointer truncate ${
+              mobileSection === 'deadlines'
+                ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
+          >
+            Deadlines ({legalDeadlines.length})
+          </button>
+        </div>
+      </div>
+
+      {/* Main 1080p Single-Screen Split Bento: Left Clean Upload Zone + Inbox, Right Tabbed Radar */}
       <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3">
         {/* Left Pane: Unified Upload PDF/Photo + Manual Visit Entry + Unfiled Inbox */}
-        <div className="lg:col-span-5 lg:h-full lg:flex lg:flex-col lg:min-h-0 lg:overflow-y-auto pane-scroll gap-3 pr-0.5">
+        <div
+          className={`lg:col-span-5 min-w-0 lg:h-full lg:flex lg:flex-col lg:min-h-0 lg:overflow-y-auto pane-scroll gap-3 pr-0.5 ${
+            mobileSection === 'capture' ? 'flex flex-col' : 'hidden lg:flex'
+          }`}
+        >
           <div className="shrink-0 grid grid-cols-2 gap-1 p-1 rounded-2xl bg-surface border border-line-subtle text-xs">
             <button
               type="button"
@@ -588,9 +648,13 @@ export default function HomePage() {
           )}
         </div>
 
-        {/* Right Pane: Tabbed Alerts, Deadlines & Graphs */}
-        <section className="fso-card lg:col-span-7 lg:h-full lg:flex lg:flex-col lg:min-h-0 bg-surface rounded-2xl border border-line-subtle p-3.5 sm:p-4">
-          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-line-subtle">
+        {/* Right Pane: Tabbed Alerts & Deadlines */}
+        <section
+          className={`fso-card lg:col-span-7 min-w-0 lg:h-full lg:flex lg:flex-col lg:min-h-0 bg-surface rounded-2xl border border-line-subtle p-3.5 sm:p-4 ${
+            mobileSection !== 'capture' ? 'flex flex-col' : 'hidden lg:flex'
+          }`}
+        >
+          <div className="hidden lg:flex shrink-0 flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-line-subtle">
             <div
               className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-surface-muted border border-line-subtle"
               role="tablist"
@@ -599,17 +663,17 @@ export default function HomePage() {
               <button
                 type="button"
                 role="tab"
-                aria-selected={rightTab === 'alerts'}
+                aria-selected={effectiveRightTab === 'alerts'}
                 onClick={() => setRightTab('alerts')}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
-                  rightTab === 'alerts'
+                  effectiveRightTab === 'alerts'
                     ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
                     : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
                 }`}
               >
                 <AlertTriangle className="w-3.5 h-3.5" />
                 Visits Due Today
-                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${rightTab === 'alerts' ? 'bg-black/15 text-brand-fg' : 'bg-surface text-ink'}`}>
+                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${effectiveRightTab === 'alerts' ? 'bg-black/15 text-brand-fg' : 'bg-surface text-ink'}`}>
                   {alerts.length}
                 </span>
               </button>
@@ -617,40 +681,25 @@ export default function HomePage() {
               <button
                 type="button"
                 role="tab"
-                aria-selected={rightTab === 'deadlines'}
+                aria-selected={effectiveRightTab === 'deadlines'}
                 onClick={() => setRightTab('deadlines')}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
-                  rightTab === 'deadlines'
+                  effectiveRightTab === 'deadlines'
                     ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
                     : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
                 }`}
               >
                 <FlaskConical className="w-3.5 h-3.5" />
                 Lab &amp; Legal Deadlines
-                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${rightTab === 'deadlines' ? 'bg-black/15 text-brand-fg' : 'bg-surface text-ink'}`}>
+                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${effectiveRightTab === 'deadlines' ? 'bg-black/15 text-brand-fg' : 'bg-surface text-ink'}`}>
                   {legalDeadlines.length}
                 </span>
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                aria-selected={rightTab === 'charts'}
-                onClick={() => setRightTab('charts')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
-                  rightTab === 'charts'
-                    ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
-                    : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
-                }`}
-              >
-                <BarChart3 className="w-3.5 h-3.5" />
-                My Progress Charts
               </button>
             </div>
           </div>
 
           <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pane-scroll pr-0.5">
-            {rightTab === 'alerts' && (
+            {((mobileSection === 'alerts' && effectiveRightTab === 'alerts') || effectiveRightTab === 'alerts') && (
               <div key="tab-alerts" className="fso-tab-enter fso-stagger space-y-2.5">
                 {alerts.length === 0 ? (
                   <div className="p-6 rounded-2xl bg-gradient-to-br from-surface-muted/70 via-surface to-brand-soft/40 border border-line-subtle text-center space-y-3">
@@ -666,7 +715,10 @@ export default function HomePage() {
                     <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => setCaptureMode('manual')}
+                        onClick={() => {
+                          setCaptureMode('manual');
+                          setMobileSection('capture');
+                        }}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover cursor-pointer"
                       >
                         <ClipboardCheck className="w-3.5 h-3.5" />
@@ -674,7 +726,10 @@ export default function HomePage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setRightTab('deadlines')}
+                        onClick={() => {
+                          setRightTab('deadlines');
+                          setMobileSection('deadlines');
+                        }}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-surface border border-line text-ink hover:border-brand cursor-pointer"
                       >
                         <FlaskConical className="w-3.5 h-3.5 text-brand" />
@@ -703,11 +758,14 @@ export default function HomePage() {
                         : 'bg-warning-bg/85 border-warning-border';
 
                     return (
-                      <div key={al.id} className={`fso-row-card p-3.5 rounded-2xl border ${badgeClass} flex flex-col sm:flex-row sm:items-center justify-between gap-2.5`}>
-                        <div className="space-y-1 min-w-0">
+                      <div
+                        key={al.id}
+                        className={`fso-row-card p-3.5 rounded-2xl border ${badgeClass} flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-2.5`}
+                      >
+                        <div className="space-y-1 min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <AlertTriangle className="w-4 h-4 text-brand shrink-0" />
-                            <Link href={`/fbos?shopId=${al.shop.id}`} className="text-xs sm:text-sm font-bold text-ink hover:underline">
+                            <Link href={`/fbos?shopId=${al.shop.id}`} className="text-xs sm:text-sm font-bold text-ink hover:underline break-words">
                               {al.shop.shopName}
                             </Link>
                             {al.shop.wardArea && (
@@ -716,14 +774,14 @@ export default function HomePage() {
                               </span>
                             )}
                           </div>
-                          <div className="text-xs font-medium text-ink-secondary">{al.label}</div>
+                          <div className="text-xs font-medium text-ink-secondary break-words">{al.label}</div>
                           <div className="text-[11px] text-ink-muted">
                             Target Date: <strong>{formatDisplayDate(al.dueDate)}</strong>
                             {al.shop.fssaiNo ? ` · FSSAI: ${al.shop.fssaiNo}` : ''}
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0 2xl:justify-end">
                           <AssigneeSelect
                             compact
                             currentAssignee={
@@ -771,7 +829,7 @@ export default function HomePage() {
               </div>
             )}
 
-            {rightTab === 'deadlines' && (
+            {effectiveRightTab === 'deadlines' && (
               <div key="tab-deadlines" className="fso-tab-enter space-y-2.5">
                 {legalDeadlines.length === 0 ? (
                   <div className="p-6 rounded-2xl bg-surface-muted/70 border border-dashed border-line text-xs text-ink-muted text-center">
@@ -805,22 +863,18 @@ export default function HomePage() {
                 )}
               </div>
             )}
-
-            {rightTab === 'charts' && (
-              <div key="tab-charts" className="fso-tab-enter grid grid-cols-1 xl:grid-cols-2 gap-3">
-                <InspectionStatusDonut
-                  shops={shops}
-                  onStatusClick={(statusKey) => router.push(`/fbos?status=${encodeURIComponent(statusKey)}`)}
-                />
-                <MonthlyActivityBarChart inspections={inspections} samples={samples} />
-              </div>
-            )}
           </div>
         </section>
       </div>
 
       {previewFile && (
-        <FilePreviewModal file={previewFile} shops={shops} onClose={() => setPreviewFile(null)} />
+        <FilePreviewModal
+          file={previewFile}
+          shops={shops}
+          files={inboxFiles}
+          onSelectFile={setPreviewFile}
+          onClose={() => setPreviewFile(null)}
+        />
       )}
     </div>
   );

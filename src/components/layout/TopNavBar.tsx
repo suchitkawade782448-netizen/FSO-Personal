@@ -99,7 +99,7 @@ export default function TopNavBar({
     NAV_ITEMS.find((item) => (item.href === '/' ? pathname === '/' : pathname.startsWith(item.href)))?.href || '/';
 
   return (
-    <div className="w-full px-3 sm:px-5 pt-2 pb-1.5">
+    <div className="w-full px-3 sm:px-5 py-2">
       {/* Primary Top Row: Sidebar/Drawer Toggle + Brand + Utilities */}
       <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0">

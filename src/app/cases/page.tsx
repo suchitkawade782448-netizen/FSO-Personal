@@ -81,16 +81,22 @@ export default function CasesPage() {
 
   return (
     <div className="space-y-3 lg:space-y-0 lg:h-full lg:flex lg:flex-col lg:gap-3 lg:min-h-0">
-      <section className="shrink-0 fso-card rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <div>
+      <section className="sticky top-[49px] z-20 lg:static bg-surface/95 backdrop-blur-md shrink-0 fso-card rounded-2xl p-3 sm:p-4 flex items-center justify-between gap-2.5">
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <div className="p-1.5 rounded-xl bg-indigo-500/10 text-indigo-600 ring-1 ring-indigo-500/20">
+            <div className="p-1.5 rounded-xl bg-indigo-500/10 text-indigo-600 ring-1 ring-indigo-500/20 shrink-0">
               <Briefcase className="w-4 h-4" />
             </div>
-            <h1 className="text-base font-bold text-ink">Court &amp; AO Cases — Hearings &amp; Deadlines</h1>
+            <h1 className="text-sm sm:text-base font-bold text-ink truncate">
+              <span className="sm:hidden">Court &amp; AO Cases</span>
+              <span className="hidden sm:inline">Court &amp; AO Cases — Hearings &amp; Deadlines</span>
+            </h1>
           </div>
-          <p className="text-xs text-ink-muted mt-0.5">
-            Keep track of DO permissions, next hearing dates, fines ordered &amp; 1-year filing limits ({cases.length} case(s)).
+          <p className="text-[11px] sm:text-xs text-ink-muted mt-0.5 truncate sm:whitespace-normal">
+            <span className="sm:hidden">{cases.length} active case(s) · DO Sanctions &amp; Sec 77</span>
+            <span className="hidden sm:inline">
+              Keep track of DO permissions, next hearing dates, fines ordered &amp; 1-year filing limits ({cases.length} case(s)).
+            </span>
           </p>
         </div>
 
@@ -102,7 +108,7 @@ export default function CasesPage() {
             setSec77LimitDate('');
             setModalOpen(true);
           }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:-translate-y-0.5 transition-all disabled:opacity-40 cursor-pointer shrink-0"
+          className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:-translate-y-0.5 transition-all disabled:opacity-40 cursor-pointer shrink-0"
         >
           <Plus className="w-4 h-4" />
           Add Case

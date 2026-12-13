@@ -74,8 +74,21 @@ function DocumentsStudioInner() {
   const files = useLiveQuery(() => db.files.toArray(), [], []);
   const templates = useLiveQuery(() => db.templates.toArray(), [], []);
 
-  const { selectedShopId, selectedSampleId, studioStep, form } = drafts.documents;
-  const [sectionFilter, setSectionFilter] = useState<'all' | 'fso' | 'fbo'>('all');
+  const { docSection, selectedShopId, selectedSampleId, studioStep, form } = drafts.documents;
+  const sectionFilter: 'fso' | 'fbo' = docSection === 'fbo' ? 'fbo' : 'fso';
+  const setSectionFilter = (group: 'fso' | 'fbo') => {
+    const firstInGroup = DOC_TYPE_DEFINITIONS.find((d) => d.sectionGroup === group)?.id;
+    updateSection('documents', (prev) => ({
+      ...prev,
+      docSection: group,
+      form:
+        firstInGroup &&
+        DOC_TYPE_DEFINITIONS.find((d) => d.id === prev.form.docType)?.sectionGroup !== group
+          ? { ...prev.form, docType: firstInGroup }
+          : prev.form,
+    }));
+  };
+  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
   const selectDocTemplate = (docId: DocTemplateType, group: 'fso' | 'fbo') => {
     updateSection('documents', (prev) => ({
       ...prev,
@@ -330,20 +343,68 @@ function DocumentsStudioInner() {
   const visibleFsoDocs = fsoExpanded ? fsoDocs : coreFsoDocs;
 
   return (
-    <div className="space-y-4 lg:space-y-0 lg:h-full lg:grid lg:grid-cols-12 lg:gap-4 lg:min-h-0">
-      <section className="no-print lg:col-span-5 lg:h-full lg:flex lg:flex-col lg:min-h-0 fso-card rounded-2xl p-4 space-y-3">
+    <div className="space-y-3 lg:space-y-0 lg:h-full lg:grid lg:grid-cols-12 lg:gap-4 lg:min-h-0">
+      {/* Sticky Mobile Bar for Steps + Live A4 Toggle (< lg) */}
+      <div className="no-print lg:hidden sticky top-[49px] z-20 -mx-1 px-1 py-1 bg-canvas/85 backdrop-blur-md">
+        <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-surface border border-line-subtle shadow-xs text-[11px]">
+          <div className="grid grid-cols-3 gap-1 flex-1" role="tablist" aria-label="Document Builder Steps Mobile">
+            {(
+              [
+                [1, '1. Form'],
+                [2, '2. Info'],
+                [3, '3. Print'],
+              ] as [1 | 2 | 3, string][]
+            ).map(([stepNum, label]) => (
+              <button
+                key={stepNum}
+                type="button"
+                role="tab"
+                aria-selected={!mobilePreviewOpen && studioStep === stepNum}
+                onClick={() => {
+                  setMobilePreviewOpen(false);
+                  setStudioStep(stepNum);
+                }}
+                className={`px-2 py-1.5 rounded-xl font-semibold transition-all cursor-pointer truncate ${
+                  !mobilePreviewOpen && studioStep === stepNum
+                    ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                    : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobilePreviewOpen((v) => !v)}
+            className={`px-2.5 py-1.5 rounded-xl font-semibold border cursor-pointer shrink-0 ${
+              mobilePreviewOpen
+                ? 'bg-action-dark text-action-dark-fg border-action-dark'
+                : 'bg-brand-soft text-brand-ink border-brand-border'
+            }`}
+          >
+            {mobilePreviewOpen ? 'Edit' : 'A4 Paper'}
+          </button>
+        </div>
+      </div>
+
+      <section
+        className={`no-print lg:col-span-5 lg:h-full lg:flex lg:flex-col lg:min-h-0 fso-card rounded-2xl p-3.5 sm:p-4 space-y-3 ${
+          mobilePreviewOpen ? 'hidden lg:flex' : 'flex flex-col'
+        }`}
+      >
         <div className="shrink-0 space-y-2.5">
           <div>
             <div className="flex items-center gap-2">
               <FileText className="w-5 h-5 text-brand" />
-              <h1 className="text-base font-bold text-ink">Make Official Notice, Panchnama or Form</h1>
+              <h1 className="text-sm sm:text-base font-bold text-ink">Make Notice or Form</h1>
             </div>
-            <p className="text-xs text-ink-muted mt-0.5">
-              Pick FSO or FBO format below. Live A4 paper updates automatically on the right.
+            <p className="text-[11px] sm:text-xs text-ink-muted mt-0.5">
+              Choose <strong>FSO Forms</strong> or <strong>FBO Documents</strong> below.
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-surface-muted border border-line-subtle text-[11px]" role="tablist" aria-label="Document Builder Steps">
+          <div className="hidden lg:grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-surface-muted border border-line-subtle text-[11px]" role="tablist" aria-label="Document Builder Steps">
               {(
                 [
                   [1, '1. Shop & Form'],
@@ -410,25 +471,16 @@ function DocumentsStudioInner() {
                 )}
 
                 <div className="space-y-3 text-xs">
-                  {/* Section Filter Tabs: Both Subsections visible by default */}
-                  <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-surface-muted border border-line-subtle">
+                  {/* Only TWO Clean Sections: FSO and FBO */}
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-surface-muted border border-line-subtle" role="tablist" aria-label="Document Section">
                     <button
                       type="button"
-                      onClick={() => setSectionFilter('all')}
-                      className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                        sectionFilter === 'all'
-                          ? 'bg-action-dark text-action-dark-fg shadow-xs'
-                          : 'text-ink-secondary hover:text-ink'
-                      }`}
-                    >
-                      All Formats ({fsoDocs.length + fboDocs.length})
-                    </button>
-                    <button
-                      type="button"
+                      role="tab"
+                      aria-selected={sectionFilter === 'fso'}
                       onClick={() => setSectionFilter('fso')}
-                      className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      className={`px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                         sectionFilter === 'fso'
-                          ? 'bg-action-dark text-action-dark-fg shadow-xs'
+                          ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
                           : 'text-ink-secondary hover:text-ink'
                       }`}
                     >
@@ -436,8 +488,10 @@ function DocumentsStudioInner() {
                     </button>
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={sectionFilter === 'fbo'}
                       onClick={() => setSectionFilter('fbo')}
-                      className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      className={`px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                         sectionFilter === 'fbo'
                           ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
                           : 'text-ink-secondary hover:text-ink'
@@ -447,8 +501,8 @@ function DocumentsStudioInner() {
                     </button>
                   </div>
 
-                  {/* Subsection 1: FSO Notices & Official Forms */}
-                  {(sectionFilter === 'all' || sectionFilter === 'fso') && (
+                  {/* Section 1: FSO Notices & Official Forms */}
+                  {sectionFilter === 'fso' && (
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-ink">FSO Notices &amp; Official Forms ({fsoDocs.length})</span>
@@ -488,9 +542,9 @@ function DocumentsStudioInner() {
                     </div>
                   )}
 
-                  {/* Subsection 2: FBO Compliance Documents (Always visible under Notices) */}
-                  {(sectionFilter === 'all' || sectionFilter === 'fbo') && (
-                    <div className="space-y-2 pt-2 border-t border-line-subtle">
+                  {/* Section 2: FBO Compliance Documents */}
+                  {sectionFilter === 'fbo' && (
+                    <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-ink">FBO Documents &amp; Compliance Formats ({fboDocs.length})</span>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-brand-soft text-brand-ink border border-brand-border">
@@ -866,7 +920,11 @@ function DocumentsStudioInner() {
       </section>
 
       {/* A4 Official Print-Ready Paper Preview & Full Manual Editor */}
-      <div className="lg:col-span-7 lg:h-full lg:overflow-y-auto pane-scroll print-reset-scroll pr-1 p-0.5">
+      <div
+        className={`lg:col-span-7 lg:h-full lg:overflow-y-auto pane-scroll print-reset-scroll pr-1 p-0.5 ${
+          mobilePreviewOpen ? 'block' : 'hidden lg:block'
+        }`}
+      >
         {previewModel ? (
           <DocumentCanvas
             model={previewModel}

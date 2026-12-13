@@ -135,23 +135,29 @@ export default function SamplesPage() {
 
   return (
     <div className="space-y-3 lg:space-y-0 lg:h-full lg:flex lg:flex-col lg:gap-3 lg:min-h-0">
-      <section className="shrink-0 fso-card rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <div>
+      <section className="sticky top-[49px] z-20 lg:static bg-surface/95 backdrop-blur-md shrink-0 fso-card rounded-2xl p-3 sm:p-4 flex items-center justify-between gap-2.5">
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <div className="p-1.5 rounded-xl bg-emerald-500/10 text-emerald-600 ring-1 ring-emerald-500/20">
+            <div className="p-1.5 rounded-xl bg-emerald-500/10 text-emerald-600 ring-1 ring-emerald-500/20 shrink-0">
               <FlaskConical className="w-4 h-4" />
             </div>
-            <h1 className="text-base font-bold text-ink">Food Samples &amp; Money Spent (₹)</h1>
+            <h1 className="text-sm sm:text-base font-bold text-ink truncate">
+              <span className="sm:hidden">Food Samples</span>
+              <span className="hidden sm:inline">Food Samples &amp; Money Spent (₹)</span>
+            </h1>
           </div>
-          <p className="text-xs text-ink-muted mt-0.5">
-            Step 1: Tap + Log Sample when lifting food &rarr; App alerts you for Next-Day Dispatch, 14d Lab Report &amp; ₹ Reimbursement ({samples.length} samples · ₹{totalReimbursement} spent).
+          <p className="text-[11px] sm:text-xs text-ink-muted mt-0.5 truncate sm:whitespace-normal">
+            <span className="sm:hidden">{samples.length} sample(s) · ₹{totalReimbursement} spent</span>
+            <span className="hidden sm:inline">
+              Step 1: Tap + Log Sample when lifting food &rarr; App alerts you for Next-Day Dispatch, 14d Lab Report &amp; ₹ Reimbursement ({samples.length} samples · ₹{totalReimbursement} spent).
+            </span>
           </p>
         </div>
         <button
           type="button"
           disabled={shops.length === 0}
           onClick={openNewSampleModal}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:-translate-y-0.5 transition-all disabled:opacity-40 cursor-pointer shrink-0"
+          className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:-translate-y-0.5 transition-all disabled:opacity-40 cursor-pointer shrink-0"
         >
           <Plus className="w-4 h-4" />
           Log Sample

@@ -3,10 +3,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   Download,
   FileSpreadsheet,
   FileText,
@@ -84,7 +82,7 @@ function FilePreviewBody({
   const [notes, setNotes] = useState<string>(file.notes || '');
   const [extractedText, setExtractedText] = useState<string>(file.extractedText || '');
   const [editingContent, setEditingContent] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<'preview' | 'info'>('preview');
   const [zoomPct, setZoomPct] = useState<100 | 140 | 185>(100);
 
   const [ocrBusy, setOcrBusy] = useState(false);
@@ -327,7 +325,7 @@ function FilePreviewBody({
   }
 
   return (
-    <div className="w-full max-w-4xl bg-surface rounded-t-2xl sm:rounded-2xl border border-line overflow-hidden flex flex-col max-h-[94dvh] sm:max-h-[92dvh] shadow-2xl">
+    <div className="w-full max-w-4xl bg-surface rounded-none sm:rounded-2xl border-0 sm:border border-line overflow-hidden flex flex-col h-[100dvh] sm:h-auto sm:max-h-[92dvh] shadow-2xl">
       {/* Pinned Top Header with Prev/Next Gallery Controls */}
       <div className="shrink-0 px-3.5 sm:px-4 py-2.5 sm:py-3 border-b border-line-subtle flex items-center justify-between gap-2 bg-surface-muted">
         <div className="min-w-0 flex-1">
@@ -376,328 +374,359 @@ function FilePreviewBody({
         </div>
       </div>
 
-      {/* Scrollable Body — Document Content First (Mobile Friendly) */}
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pane-scroll overscroll-contain p-3 sm:p-4 space-y-3">
-        {/* Visual Preview Area: Image / Multi-Page PDF / Spreadsheet */}
-        {isImage && objectUrl && (
-          <div className="rounded-xl overflow-hidden border border-line bg-surface-muted/50">
-            <div className="px-2.5 py-1.5 border-b border-line-subtle bg-surface-muted flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-ink-secondary">Photo Preview</span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={zoomPct === 100}
-                  onClick={() => cycleZoom(-1)}
-                  aria-label="Zoom out"
-                  className="p-1 rounded border border-line bg-surface disabled:opacity-40 cursor-pointer"
-                >
-                  <ZoomOut className="w-3.5 h-3.5" />
-                </button>
-                <span className="px-1.5 font-mono text-[10px] text-ink-secondary">{zoomPct}%</span>
-                <button
-                  type="button"
-                  disabled={zoomPct === 185}
-                  onClick={() => cycleZoom(1)}
-                  aria-label="Zoom in"
-                  className="p-1 rounded border border-line bg-surface disabled:opacity-40 cursor-pointer"
-                >
-                  <ZoomIn className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-            <div className="overflow-auto max-h-[60vh] bg-sidebar/40 p-2 flex justify-center">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={objectUrl}
-                alt={file.fileName}
-                style={{ width: zoomPct === 100 ? 'auto' : `${zoomPct}%`, maxWidth: zoomPct === 100 ? '100%' : 'none' }}
-                className="max-h-[56vh] object-contain rounded-lg"
+      {/* Pinned 2-Tab Bar: Preview | Info & Text */}
+      <div className="shrink-0 px-3 sm:px-4 py-1.5 border-b border-line-subtle bg-surface flex items-center justify-between gap-2">
+        <div
+          className="grid grid-cols-2 sm:inline-flex gap-1 p-0.5 rounded-xl bg-surface-muted border border-line-subtle w-full sm:w-auto"
+          role="tablist"
+          aria-label="File Preview Tabs"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'preview'}
+            onClick={() => setActiveTab('preview')}
+            className={`inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              activeTab === 'preview'
+                ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            Preview
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'info'}
+            onClick={() => setActiveTab('info')}
+            className={`inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              activeTab === 'info'
+                ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Info &amp; Text
+            {!assignedShopId && (
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-amber-400"
+                title="Not yet linked to a shop"
               />
-            </div>
-          </div>
-        )}
-
-        {isPdf && (
-          <div className="rounded-xl overflow-hidden border border-line bg-surface-muted/40">
-            <div className="px-2.5 py-1.5 border-b border-line-subtle bg-surface-muted flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <span className="font-semibold text-ink flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5 text-brand" />
-                {pdfLoading
-                  ? 'Rendering PDF pages...'
-                  : pdfTotalPages > 0
-                    ? `PDF Document · ${pdfTotalPages} Page${pdfTotalPages === 1 ? '' : 's'}`
-                    : 'PDF Document'}
-              </span>
-              <div className="flex items-center gap-1.5">
-                {(isImage || isPdf) && (
-                  <button
-                    type="button"
-                    disabled={ocrBusy}
-                    onClick={handleRunOcr}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg font-semibold bg-surface border border-line text-ink hover:border-brand disabled:opacity-50 cursor-pointer text-[10px]"
-                  >
-                    {ocrBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <ScanText className="w-3 h-3 text-brand" />}
-                    {ocrBusy ? 'Scanning...' : 'Scan मराठी/Eng'}
-                  </button>
-                )}
-                {!pdfLoading && pdfPageUrls.length > 0 && (
-                  <div className="inline-flex items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={zoomPct === 100}
-                      onClick={() => cycleZoom(-1)}
-                      aria-label="Zoom out PDF"
-                      className="p-1 rounded border border-line bg-surface disabled:opacity-40 cursor-pointer"
-                    >
-                      <ZoomOut className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="px-1 font-mono text-[10px] text-ink-secondary">{zoomPct}%</span>
-                    <button
-                      type="button"
-                      disabled={zoomPct === 185}
-                      onClick={() => cycleZoom(1)}
-                      aria-label="Zoom in PDF"
-                      className="p-1 rounded border border-line bg-surface disabled:opacity-40 cursor-pointer"
-                    >
-                      <ZoomIn className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {pdfLoading ? (
-              <div className="py-10 px-4 text-center text-xs text-ink-muted space-y-2">
-                <Loader2 className="w-6 h-6 animate-spin text-brand mx-auto" />
-                <div>Rendering PDF pages for clear mobile viewing...</div>
-              </div>
-            ) : pdfRenderError || pdfPageUrls.length === 0 ? (
-              <div className="p-5 text-center space-y-2.5 text-xs text-ink-muted">
-                <div>Preview unavailable inline for this PDF encoding.</div>
-                <button
-                  type="button"
-                  onClick={() => shareOrDownloadFile(file.blob, file.fileName, file.fileName)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg cursor-pointer"
-                >
-                  <Share2 className="w-3.5 h-3.5" />
-                  Open in Phone PDF Viewer
-                </button>
-              </div>
-            ) : (
-              <div className="overflow-auto max-h-[58vh] p-2 sm:p-3 space-y-3 bg-canvas/60 pane-scroll">
-                {pdfPageUrls.map((url, idx) => (
-                  <div key={idx} className="space-y-1 flex flex-col items-center">
-                    <span className="text-[10px] font-semibold text-ink-muted">
-                      Page {idx + 1} of {pdfTotalPages}
-                    </span>
-                    <div className="overflow-x-auto max-w-full rounded-lg border border-line bg-white shadow-xs">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={url}
-                        alt={`${file.fileName} — Page ${idx + 1}`}
-                        style={{
-                          width: zoomPct === 100 ? '100%' : `${zoomPct}%`,
-                          maxWidth: zoomPct === 100 ? '100%' : 'none',
-                        }}
-                        className="block h-auto"
-                      />
-                    </div>
-                  </div>
-                ))}
-                {pdfTotalPages > pdfPageUrls.length && (
-                  <div className="text-center pt-1 pb-2">
-                    <button
-                      type="button"
-                      onClick={() => setPdfMaxPages(pdfTotalPages)}
-                      className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-surface border border-line text-ink hover:border-brand cursor-pointer"
-                    >
-                      Load Remaining {pdfTotalPages - pdfPageUrls.length} Page(s)
-                    </button>
-                  </div>
-                )}
-              </div>
             )}
-          </div>
-        )}
+          </button>
+        </div>
+      </div>
 
-        {/* Interactive Spreadsheet Viewer & Cell Editor (.xlsx / .csv) */}
-        {isSpreadsheet && (
-          <div className="rounded-xl border border-line bg-surface-muted/40 p-3 space-y-2.5 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <FileSpreadsheet className="w-4 h-4 text-brand" />
-                <span className="font-bold text-ink">Interactive Spreadsheet Editor</span>
-                {sheetNames.length > 1 && (
-                  <select
-                    value={activeSheetName}
-                    onChange={(e) => setActiveSheetName(e.target.value)}
-                    className="px-2 py-1 rounded-lg border border-line bg-surface text-ink text-[11px]"
-                  >
-                    {sheetNames.map((n) => (
-                      <option key={n} value={n}>{n}</option>
-                    ))}
-                  </select>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <div className="relative">
-                  <Search className="w-3 h-3 text-ink-muted absolute left-2 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={sheetSearch}
-                    onChange={(e) => setSheetSearch(e.target.value)}
-                    placeholder="Filter rows..."
-                    className="pl-6 pr-2 py-1 rounded-lg border border-line bg-surface text-ink text-[11px] w-36"
-                  />
-                </div>
-                {sheetDirty && (
-                  <button
-                    type="button"
-                    disabled={savingSheet}
-                    onClick={handleSaveSpreadsheetBack}
-                    className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-brand text-brand-fg font-semibold cursor-pointer"
-                  >
-                    <Save className="w-3 h-3" />
-                    {savingSheet ? 'Saving...' : 'Save Updated Excel'}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {sheetLoading ? (
-              <div className="py-6 text-center text-ink-muted">Loading spreadsheet rows...</div>
-            ) : currentSheetRows.length === 0 ? (
-              <div className="py-4 text-center text-ink-muted">No tabular rows found in this file.</div>
-            ) : (
-              <div className="overflow-auto max-h-[45vh] rounded-lg border border-line bg-surface pane-scroll">
-                <table className="w-full border-collapse text-[11px]">
-                  <thead className="sticky top-0 bg-surface-muted z-10">
-                    <tr>
-                      <th className="p-1.5 border border-line-subtle text-left text-ink-muted font-semibold">#</th>
-                      {currentSheetRows[0].map((hdr, cIdx) => (
-                        <th key={cIdx} className="p-1.5 border border-line-subtle text-left font-bold text-ink min-w-[110px]">
-                          {hdr || `Col ${cIdx + 1}`}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visibleSheetIndices.map((rIdx) => (
-                      <tr key={rIdx} className="hover:bg-surface-muted/50">
-                        <td className="p-1 border border-line-subtle text-ink-muted font-mono text-[10px]">{rIdx}</td>
-                        {currentSheetRows[0].map((_, cIdx) => (
-                          <td key={cIdx} className="p-0.5 border border-line-subtle">
-                            <input
-                              type="text"
-                              value={currentSheetRows[rIdx]?.[cIdx] || ''}
-                              onChange={(e) => handleCellChange(rIdx, cIdx, e.target.value)}
-                              className="w-full px-1.5 py-1 bg-transparent text-ink focus:bg-surface-muted focus:outline-none rounded"
-                            />
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <div className="text-[10px] text-ink-muted">
-              Showing up to 100 matching rows ({Math.max(0, currentSheetRows.length - 1)} total data rows). Edit any cell directly and click Save Updated Excel.
-            </div>
-          </div>
-        )}
-
-        {isPdf && isExtractedPdfTextGarbled(extractedText) && (
-          <div className="p-2.5 rounded-xl bg-warning-bg border border-warning-border text-xs text-warning-ink flex flex-wrap items-center justify-between gap-2">
-            <span>
-              Raw PDF text uses custom Marathi font encoding — the visual pages above are accurate, and tapping{' '}
-              <strong>Scan मराठी/Eng</strong> extracts searchable Marathi text.
-            </span>
-          </div>
-        )}
-
+      {/* Scrollable Body — Full-height single scroll area on mobile */}
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pane-scroll overscroll-contain p-3 sm:p-4 space-y-3">
         {ocrStatus && (
           <div className="p-2 rounded-xl bg-info-bg border border-info-border text-xs text-info-ink">
             {ocrStatus}
           </div>
         )}
 
-        {/* Document Content / Text (Primary View for Word/TXT files, secondary reference below PDFs/Photos) */}
-        {(!isSpreadsheet || Boolean(extractedText) || editingContent) && (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-ink-secondary">
-                {!isImage && !isPdf && !isSpreadsheet
-                  ? 'Document Content (Searchable & Editable)'
-                  : 'Extracted Text / Notes (Searchable & Editable)'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setEditingContent((v) => !v)}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-line bg-surface-muted text-ink hover:border-brand cursor-pointer text-[11px] font-semibold"
-              >
-                <Pencil className="w-3 h-3" />
-                {editingContent ? 'Done Editing' : 'Edit Text'}
-              </button>
-            </div>
-            {editingContent ? (
-              <div className="space-y-2">
-                <textarea
-                  rows={!isImage && !isPdf ? 10 : 6}
-                  value={extractedText}
-                  onChange={(e) => setExtractedText(e.target.value)}
-                  placeholder="Type or update extracted text / compliance content (English or मराठी)..."
-                  className="w-full p-3 rounded-xl bg-surface-muted border border-brand text-xs font-sans leading-relaxed text-ink focus:outline-none"
-                />
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    disabled={savingMeta}
-                    onClick={handleSaveDetailsAndSync}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    {savingMeta ? 'Saving...' : 'Save Document Text'}
-                  </button>
+        {activeTab === 'preview' && (
+          <div className="space-y-3">
+            {/* Visual Preview Area: Image / Multi-Page PDF / Spreadsheet */}
+            {isImage && objectUrl && (
+              <div className="rounded-xl overflow-hidden border border-line bg-surface-muted/50">
+                <div className="px-2.5 py-1.5 border-b border-line-subtle bg-surface-muted flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-ink-secondary">Photo Preview</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={zoomPct === 100}
+                      onClick={() => cycleZoom(-1)}
+                      aria-label="Zoom out"
+                      className="p-1 rounded border border-line bg-surface disabled:opacity-40 cursor-pointer"
+                    >
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="px-1.5 font-mono text-[10px] text-ink-secondary">{zoomPct}%</span>
+                    <button
+                      type="button"
+                      disabled={zoomPct === 185}
+                      onClick={() => cycleZoom(1)}
+                      aria-label="Zoom in"
+                      className="p-1 rounded border border-line bg-surface disabled:opacity-40 cursor-pointer"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="overflow-auto sm:max-h-[60vh] bg-sidebar/40 p-2 flex justify-center">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={objectUrl}
+                    alt={file.fileName}
+                    style={{ width: zoomPct === 100 ? 'auto' : `${zoomPct}%`, maxWidth: zoomPct === 100 ? '100%' : 'none' }}
+                    className="sm:max-h-[56vh] object-contain rounded-lg"
+                  />
                 </div>
               </div>
-            ) : extractedText ? (
-              <pre
-                className={`p-3 rounded-xl bg-surface-muted border border-line-subtle text-xs font-sans leading-relaxed text-ink whitespace-pre-wrap overflow-y-auto ${
-                  !isImage && !isPdf ? 'max-h-[48vh]' : 'max-h-36 text-ink-secondary'
-                }`}
-              >
-                {extractedText.slice(0, 6000)}
-                {extractedText.length > 6000 ? '\n... [truncated — tap Edit Text to view/edit all]' : ''}
-              </pre>
-            ) : !isImage && !isPdf && !isSpreadsheet ? (
-              <div className="p-5 text-center rounded-xl border border-dashed border-line text-xs text-ink-muted">
-                No extracted text preview available for this document. Tap <strong>Share / Open</strong> below to view in Word / Drive on your phone, or tap <strong>Edit Text</strong> to add notes.
+            )}
+
+            {isPdf && (
+              <div className="rounded-xl overflow-hidden border border-line bg-surface-muted/40">
+                <div className="px-2.5 py-1.5 border-b border-line-subtle bg-surface-muted flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-ink flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-brand" />
+                    {pdfLoading
+                      ? 'Rendering PDF pages...'
+                      : pdfTotalPages > 0
+                        ? `PDF Document · ${pdfTotalPages} Page${pdfTotalPages === 1 ? '' : 's'}`
+                        : 'PDF Document'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {(isImage || isPdf) && (
+                      <button
+                        type="button"
+                        disabled={ocrBusy}
+                        onClick={handleRunOcr}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg font-semibold bg-surface border border-line text-ink hover:border-brand disabled:opacity-50 cursor-pointer text-[10px]"
+                      >
+                        {ocrBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <ScanText className="w-3 h-3 text-brand" />}
+                        {ocrBusy ? 'Scanning...' : 'Scan मराठी/Eng'}
+                      </button>
+                    )}
+                    {!pdfLoading && pdfPageUrls.length > 0 && (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={zoomPct === 100}
+                          onClick={() => cycleZoom(-1)}
+                          aria-label="Zoom out PDF"
+                          className="p-1 rounded border border-line bg-surface disabled:opacity-40 cursor-pointer"
+                        >
+                          <ZoomOut className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="px-1 font-mono text-[10px] text-ink-secondary">{zoomPct}%</span>
+                        <button
+                          type="button"
+                          disabled={zoomPct === 185}
+                          onClick={() => cycleZoom(1)}
+                          aria-label="Zoom in PDF"
+                          className="p-1 rounded border border-line bg-surface disabled:opacity-40 cursor-pointer"
+                        >
+                          <ZoomIn className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {pdfLoading ? (
+                  <div className="py-10 px-4 text-center text-xs text-ink-muted space-y-2">
+                    <Loader2 className="w-6 h-6 animate-spin text-brand mx-auto" />
+                    <div>Rendering PDF pages for clear mobile viewing...</div>
+                  </div>
+                ) : pdfRenderError || pdfPageUrls.length === 0 ? (
+                  <div className="p-5 text-center space-y-2.5 text-xs text-ink-muted">
+                    <div>Preview unavailable inline for this PDF encoding.</div>
+                    <button
+                      type="button"
+                      onClick={() => shareOrDownloadFile(file.blob, file.fileName, file.fileName)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      Open in Phone PDF Viewer
+                    </button>
+                  </div>
+                ) : (
+                  <div className="overflow-auto sm:max-h-[58vh] p-2 sm:p-3 space-y-3 bg-canvas/60 pane-scroll">
+                    {pdfPageUrls.map((url, idx) => (
+                      <div key={idx} className="space-y-1 flex flex-col items-center">
+                        <span className="text-[10px] font-semibold text-ink-muted">
+                          Page {idx + 1} of {pdfTotalPages}
+                        </span>
+                        <div className="overflow-x-auto max-w-full rounded-lg border border-line bg-white shadow-xs">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={url}
+                            alt={`${file.fileName} — Page ${idx + 1}`}
+                            style={{
+                              width: zoomPct === 100 ? '100%' : `${zoomPct}%`,
+                              maxWidth: zoomPct === 100 ? '100%' : 'none',
+                            }}
+                            className="block h-auto"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                    {pdfTotalPages > pdfPageUrls.length && (
+                      <div className="text-center pt-1 pb-2">
+                        <button
+                          type="button"
+                          onClick={() => setPdfMaxPages(pdfTotalPages)}
+                          className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-surface border border-line text-ink hover:border-brand cursor-pointer"
+                        >
+                          Load Remaining {pdfTotalPages - pdfPageUrls.length} Page(s)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-            ) : null}
+            )}
+
+            {/* Interactive Spreadsheet Viewer & Cell Editor (.xlsx / .csv) */}
+            {isSpreadsheet && (
+              <div className="rounded-xl border border-line bg-surface-muted/40 p-3 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <FileSpreadsheet className="w-4 h-4 text-brand" />
+                    <span className="font-bold text-ink">Interactive Spreadsheet Editor</span>
+                    {sheetNames.length > 1 && (
+                      <select
+                        value={activeSheetName}
+                        onChange={(e) => setActiveSheetName(e.target.value)}
+                        className="px-2 py-1 rounded-lg border border-line bg-surface text-ink text-[11px]"
+                      >
+                        {sheetNames.map((n) => (
+                          <option key={n} value={n}>{n}</option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="relative">
+                      <Search className="w-3 h-3 text-ink-muted absolute left-2 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={sheetSearch}
+                        onChange={(e) => setSheetSearch(e.target.value)}
+                        placeholder="Filter rows..."
+                        className="pl-6 pr-2 py-1 rounded-lg border border-line bg-surface text-ink text-[11px] w-36"
+                      />
+                    </div>
+                    {sheetDirty && (
+                      <button
+                        type="button"
+                        disabled={savingSheet}
+                        onClick={handleSaveSpreadsheetBack}
+                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-brand text-brand-fg font-semibold cursor-pointer"
+                      >
+                        <Save className="w-3 h-3" />
+                        {savingSheet ? 'Saving...' : 'Save Updated Excel'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {sheetLoading ? (
+                  <div className="py-6 text-center text-ink-muted">Loading spreadsheet rows...</div>
+                ) : currentSheetRows.length === 0 ? (
+                  <div className="py-4 text-center text-ink-muted">No tabular rows found in this file.</div>
+                ) : (
+                  <div className="overflow-auto sm:max-h-[48vh] rounded-lg border border-line bg-surface pane-scroll">
+                    <table className="w-full border-collapse text-[11px]">
+                      <thead className="sticky top-0 bg-surface-muted z-10">
+                        <tr>
+                          <th className="p-1.5 border border-line-subtle text-left text-ink-muted font-semibold">#</th>
+                          {currentSheetRows[0].map((hdr, cIdx) => (
+                            <th key={cIdx} className="p-1.5 border border-line-subtle text-left font-bold text-ink min-w-[110px]">
+                              {hdr || `Col ${cIdx + 1}`}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleSheetIndices.map((rIdx) => (
+                          <tr key={rIdx} className="hover:bg-surface-muted/50">
+                            <td className="p-1 border border-line-subtle text-ink-muted font-mono text-[10px]">{rIdx}</td>
+                            {currentSheetRows[0].map((_, cIdx) => (
+                              <td key={cIdx} className="p-0.5 border border-line-subtle">
+                                <input
+                                  type="text"
+                                  value={currentSheetRows[rIdx]?.[cIdx] || ''}
+                                  onChange={(e) => handleCellChange(rIdx, cIdx, e.target.value)}
+                                  className="w-full px-1.5 py-1 bg-transparent text-ink focus:bg-surface-muted focus:outline-none rounded"
+                                />
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <div className="text-[10px] text-ink-muted">
+                  Showing up to 100 matching rows ({Math.max(0, currentSheetRows.length - 1)} total data rows). Edit any cell directly and click Save Updated Excel.
+                </div>
+              </div>
+            )}
+
+            {isPdf && isExtractedPdfTextGarbled(extractedText) && (
+              <div className="p-2.5 rounded-xl bg-warning-bg border border-warning-border text-xs text-warning-ink flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Raw PDF text uses custom Marathi font encoding — the visual pages above are accurate, and tapping{' '}
+                  <strong>Scan मराठी/Eng</strong> extracts searchable Marathi text.
+                </span>
+              </div>
+            )}
+
+            {/* Word / TXT primary text view right inside Preview */}
+            {!isImage && !isPdf && !isSpreadsheet && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-ink-secondary">
+                    Document Content (Searchable &amp; Editable)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditingContent((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-line bg-surface-muted text-ink hover:border-brand cursor-pointer text-[11px] font-semibold"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    {editingContent ? 'Done Editing' : 'Edit Text'}
+                  </button>
+                </div>
+                {editingContent ? (
+                  <div className="space-y-2">
+                    <textarea
+                      rows={10}
+                      value={extractedText}
+                      onChange={(e) => setExtractedText(e.target.value)}
+                      placeholder="Type or update extracted text / compliance content (English or मराठी)..."
+                      className="w-full p-3 rounded-xl bg-surface-muted border border-brand text-xs font-sans leading-relaxed text-ink focus:outline-none"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={savingMeta}
+                        onClick={handleSaveDetailsAndSync}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {savingMeta ? 'Saving...' : 'Save Document Text'}
+                      </button>
+                    </div>
+                  </div>
+                ) : extractedText ? (
+                  <pre className="p-3 rounded-xl bg-surface-muted border border-line-subtle text-xs font-sans leading-relaxed text-ink whitespace-pre-wrap overflow-y-auto sm:max-h-[52vh]">
+                    {extractedText.slice(0, 6000)}
+                    {extractedText.length > 6000 ? '\n... [truncated — tap Edit Text to view/edit all]' : ''}
+                  </pre>
+                ) : (
+                  <div className="p-5 text-center rounded-xl border border-dashed border-line text-xs text-ink-muted">
+                    No extracted text preview available for this document. Tap <strong>Share / Open</strong> below to view in Word / Drive on your phone, or tap <strong>Edit Text</strong> to add notes.
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
-        {/* Collapsible Shop Assignment, Metadata & Forensic Stamps */}
-        <div className="rounded-xl border border-line-subtle bg-surface-muted/70 overflow-hidden text-xs">
-          <button
-            type="button"
-            onClick={() => setDetailsOpen((prev) => !prev)}
-            className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-surface-muted cursor-pointer"
-          >
-            <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
-              <SlidersHorizontal className="w-3.5 h-3.5 text-brand shrink-0" />
-              <span>Edit Assigned Shop, Type, Date, Ref &amp; Evidence Stamps</span>
-            </span>
-            {detailsOpen ? (
-              <ChevronUp className="w-4 h-4 text-ink-muted shrink-0" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-ink-muted shrink-0" />
-            )}
-          </button>
+        {activeTab === 'info' && (
+          <div className="space-y-3">
+            {/* Shop Assignment, Metadata & Forensic Stamps */}
+            <div className="rounded-xl border border-line-subtle bg-surface-muted/70 p-3 space-y-2.5 text-xs">
+              <div className="font-semibold text-ink flex items-center gap-1.5">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-brand shrink-0" />
+                <span>Shop Assignment, Type, Date, Ref &amp; Evidence Stamps</span>
+              </div>
 
-          {detailsOpen && (
-            <div className="p-3 pt-2 border-t border-line-subtle space-y-2.5">
               {(file.sha256Hash || file.gpsLat !== undefined || fssaiNo || file.extractedMeta.sampleCode) && (
                 <div className="flex flex-wrap gap-1.5 text-[11px]">
                   {file.gpsLat !== undefined && file.gpsLng !== undefined && (
@@ -814,8 +843,58 @@ function FilePreviewBody({
                 </button>
               </div>
             </div>
-          )}
-        </div>
+
+            {/* Extracted / Editable Text inside Info Tab */}
+            {(isImage || isPdf || isSpreadsheet || Boolean(extractedText) || editingContent) && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-ink-secondary">
+                    Extracted Text / Notes (Searchable &amp; Editable)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditingContent((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-line bg-surface-muted text-ink hover:border-brand cursor-pointer text-[11px] font-semibold"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    {editingContent ? 'Done Editing' : 'Edit Text'}
+                  </button>
+                </div>
+                {editingContent ? (
+                  <div className="space-y-2">
+                    <textarea
+                      rows={8}
+                      value={extractedText}
+                      onChange={(e) => setExtractedText(e.target.value)}
+                      placeholder="Type or update extracted text / compliance content (English or मराठी)..."
+                      className="w-full p-3 rounded-xl bg-surface-muted border border-brand text-xs font-sans leading-relaxed text-ink focus:outline-none"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={savingMeta}
+                        onClick={handleSaveDetailsAndSync}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {savingMeta ? 'Saving...' : 'Save Document Text'}
+                      </button>
+                    </div>
+                  </div>
+                ) : extractedText ? (
+                  <pre className="p-3 rounded-xl bg-surface-muted border border-line-subtle text-xs font-sans leading-relaxed text-ink-secondary whitespace-pre-wrap overflow-y-auto sm:max-h-[40vh]">
+                    {extractedText.slice(0, 6000)}
+                    {extractedText.length > 6000 ? '\n... [truncated — tap Edit Text to view/edit all]' : ''}
+                  </pre>
+                ) : (
+                  <div className="p-4 text-center rounded-xl border border-dashed border-line text-xs text-ink-muted">
+                    No extracted text yet. Tap <strong>Scan मराठी + Eng</strong> above or <strong>Edit Text</strong> to add notes.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Pinned Bottom Action Bar */}

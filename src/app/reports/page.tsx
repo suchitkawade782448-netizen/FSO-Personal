@@ -381,39 +381,31 @@ function ReportsAndBackupInner() {
     );
   });
 
+  const showMisTab = activeTab === 'mis' || activeTab === 'analytics';
+
   return (
     <div className="space-y-3 lg:space-y-0 lg:h-full lg:flex lg:flex-col lg:gap-3 lg:min-h-0">
-      {/* Top Internal Navigation Tabs Bar */}
-      <section className="no-print shrink-0 fso-card rounded-2xl p-2 sm:p-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-surface-muted border border-line-subtle" role="tablist" aria-label="Reports & Vault Tabs">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'analytics'}
-            onClick={() => setTabOverride('analytics')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
-              activeTab === 'analytics'
-                ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
-                : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5" />
-            Work Charts
-          </button>
-
+      {/* Top Internal Navigation Tabs Bar (4 clean sticky tabs on mobile) */}
+      <section className="sticky top-[49px] z-20 lg:static bg-surface/95 backdrop-blur-md no-print shrink-0 fso-card rounded-2xl p-1.5 sm:p-2.5 flex items-center justify-between gap-2">
+        <div
+          className="flex items-center gap-1 p-1 rounded-2xl bg-surface-muted border border-line-subtle overflow-x-auto no-scrollbar max-w-full"
+          role="tablist"
+          aria-label="Reports & Vault Tabs"
+        >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'register'}
             onClick={() => setTabOverride('register')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === 'register'
                 ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
                 : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
             }`}
           >
             <ClipboardCheck className="w-3.5 h-3.5" />
-            Improvement Register
+            <span className="sm:hidden">Register</span>
+            <span className="hidden sm:inline">Improvement Register</span>
             {inspections.length > 0 && (
               <span
                 className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
@@ -428,16 +420,17 @@ function ReportsAndBackupInner() {
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === 'mis'}
+            aria-selected={showMisTab}
             onClick={() => setTabOverride('mis')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
-              activeTab === 'mis'
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 ${
+              showMisTab
                 ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
                 : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
             }`}
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
-            Monthly MIS &amp; PDF
+            <span className="sm:hidden">MIS &amp; Charts</span>
+            <span className="hidden sm:inline">Monthly MIS &amp; Charts</span>
           </button>
 
           <button
@@ -445,14 +438,15 @@ function ReportsAndBackupInner() {
             role="tab"
             aria-selected={activeTab === 'backup'}
             onClick={() => setTabOverride('backup')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === 'backup'
                 ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
                 : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
             }`}
           >
             <DatabaseBackup className="w-3.5 h-3.5" />
-            Drive &amp; Backup
+            <span className="sm:hidden">Drive</span>
+            <span className="hidden sm:inline">Drive &amp; Backup</span>
           </button>
 
           <button
@@ -460,18 +454,19 @@ function ReportsAndBackupInner() {
             role="tab"
             aria-selected={activeTab === 'guide'}
             onClick={() => setTabOverride('guide')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === 'guide'
                 ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
                 : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
             }`}
           >
             <BookOpen className="w-3.5 h-3.5" />
-            Field Guide
+            <span className="sm:hidden">Guide</span>
+            <span className="hidden sm:inline">Field Guide</span>
           </button>
         </div>
 
-        <span className="text-[11px] font-medium text-ink-muted hidden sm:inline px-2">
+        <span className="text-[11px] font-medium text-ink-muted hidden md:inline px-2 shrink-0">
           {shops.length} Shops · {files.length} Files · {samples.length} Samples
         </span>
       </section>
@@ -483,64 +478,7 @@ function ReportsAndBackupInner() {
         </div>
       )}
 
-      <div key={activeTab} className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pane-scroll print-reset-scroll pr-1 p-0.5 space-y-3 fso-tab-enter">
-        {activeTab === 'analytics' && (
-          <div className="space-y-3 fso-stagger">
-            <section className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              <InspectionStatusDonut
-                shops={shops}
-                onStatusClick={(statusKey) => router.push(`/fbos?status=${encodeURIComponent(statusKey)}`)}
-              />
-              <MonthlyActivityBarChart inspections={inspections} samples={samples} />
-            </section>
-            <DocumentVaultBars
-              files={files}
-              onGroupClick={(label, cats) => setSelectedBarGroup({ label, cats })}
-            />
-            {selectedBarGroup && (
-              <section className="bg-surface rounded-2xl border border-brand-border p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-bold text-ink">
-                    {selectedBarGroup.label} ({barMatchedFiles.length} file(s))
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedBarGroup(null)}
-                    className="text-brand font-semibold hover:underline cursor-pointer"
-                  >
-                    Close
-                  </button>
-                </div>
-                {barMatchedFiles.length === 0 ? (
-                  <div className="text-xs text-ink-muted">No files stored in this category yet.</div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
-                    {barMatchedFiles.map((f) => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => setPreviewFile(f)}
-                        className="text-left p-2.5 rounded-xl bg-surface-muted border border-line-subtle hover:border-brand flex items-start justify-between gap-2 cursor-pointer"
-                      >
-                        <div className="flex items-start gap-2 min-w-0">
-                          <FileText className="w-4 h-4 text-brand shrink-0 mt-0.5" />
-                          <div className="min-w-0">
-                            <div className="text-xs font-bold text-ink truncate">{f.fileName}</div>
-                            <div className="text-[11px] text-ink-muted truncate">
-                              {(f.shopId && shopMap.get(f.shopId)?.shopName) || 'Unfiled Inbox'}
-                            </div>
-                          </div>
-                        </div>
-                        <span className="text-[11px] font-semibold text-brand shrink-0">Open</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </section>
-            )}
-          </div>
-        )}
-
+      <div key={showMisTab ? 'mis' : activeTab} className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pane-scroll print-reset-scroll pr-1 p-0.5 space-y-3 fso-tab-enter">
         <input
           ref={registerUploadRef}
           type="file"
@@ -561,15 +499,15 @@ function ReportsAndBackupInner() {
           </div>
         )}
 
-        {activeTab === 'mis' && (
-          <div className="space-y-3">
+        {showMisTab && (
+          <div className="space-y-4">
             <section className="no-print bg-surface rounded-2xl border border-line-subtle p-4 sm:p-5 space-y-3">
               <div className="flex items-center gap-2">
                 <FileSpreadsheet className="w-5 h-5 text-brand" />
                 <h1 className="text-base font-bold text-ink">Monthly MIS Excel, Charge Handover &amp; Printable PDF</h1>
               </div>
               <p className="text-xs text-ink-muted">
-                Exports a 4-sheet Monthly MIS Excel workbook or prints the A4 Monthly Performance Summary PDF below. For Zone Improvement Register upload &amp; exact 18-col report, use the dedicated <strong>Improvement Register</strong> tab.
+                Exports a 4-sheet Monthly MIS Excel workbook or prints the A4 Monthly Performance Summary PDF below, alongside your live Work &amp; Evidence Charts.
               </p>
 
               <div className="flex flex-wrap items-end gap-2.5 text-xs">
@@ -665,6 +603,66 @@ function ReportsAndBackupInner() {
                 </tbody>
               </table>
             </article>
+
+            {/* Work & Evidence Charts (merged cleanly into MIS & Charts tab, hidden from A4 print) */}
+            <div className="no-print space-y-3 fso-stagger pt-1">
+              <div className="flex items-center gap-2 px-1">
+                <BarChart3 className="w-4 h-4 text-brand shrink-0" />
+                <h2 className="text-sm font-bold text-ink">Work &amp; Evidence Charts</h2>
+              </div>
+              <section className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                <InspectionStatusDonut
+                  shops={shops}
+                  onStatusClick={(statusKey) => router.push(`/fbos?status=${encodeURIComponent(statusKey)}`)}
+                />
+                <MonthlyActivityBarChart inspections={inspections} samples={samples} />
+              </section>
+              <DocumentVaultBars
+                files={files}
+                onGroupClick={(label, cats) => setSelectedBarGroup({ label, cats })}
+              />
+              {selectedBarGroup && (
+                <section className="bg-surface rounded-2xl border border-brand-border p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-ink">
+                      {selectedBarGroup.label} ({barMatchedFiles.length} file(s))
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedBarGroup(null)}
+                      className="text-brand font-semibold hover:underline cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  {barMatchedFiles.length === 0 ? (
+                    <div className="text-xs text-ink-muted">No files stored in this category yet.</div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+                      {barMatchedFiles.map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setPreviewFile(f)}
+                          className="text-left p-2.5 rounded-xl bg-surface-muted border border-line-subtle hover:border-brand flex items-start justify-between gap-2 cursor-pointer"
+                        >
+                          <div className="flex items-start gap-2 min-w-0">
+                            <FileText className="w-4 h-4 text-brand shrink-0 mt-0.5" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-ink truncate">{f.fileName}</div>
+                              <div className="text-[11px] text-ink-muted truncate">
+                                {(f.shopId && shopMap.get(f.shopId)?.shopName) || 'Unfiled Inbox'}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="text-[11px] font-semibold text-brand shrink-0">Open</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
           </div>
         )}
 

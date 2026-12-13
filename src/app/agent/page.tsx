@@ -84,6 +84,7 @@ export default function AgentPage() {
   const setVoiceLang = (val: 'mr-IN' | 'en-IN') => updateSection('agent', { voiceLang: val });
   const setFinalDraft = (val: string) => updateSection('agent', { finalDraft: val });
 
+  const [mobilePane, setMobilePane] = useState<'chat' | 'draft'>('chat');
   const [listening, setListening] = useState(false);
   const [maskedPreview, setMaskedPreview] = useState<MaskedResult | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
@@ -219,8 +220,46 @@ export default function AgentPage() {
   }
 
   return (
-    <div className="space-y-4 lg:space-y-0 lg:h-full lg:grid lg:grid-cols-2 lg:gap-4 lg:min-h-0">
-      <section className="lg:h-full lg:flex lg:flex-col lg:min-h-0 fso-card rounded-2xl p-4 space-y-3">
+    <div className="space-y-3 lg:space-y-0 lg:h-full lg:grid lg:grid-cols-2 lg:gap-4 lg:min-h-0">
+      {/* Sticky Mobile Switcher: Ask Helper | Voice Drafter */}
+      <div className="lg:hidden sticky top-[49px] z-20 -mx-1 px-1 py-1.5 bg-canvas/95 backdrop-blur-md">
+        <div
+          className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-surface border border-line-subtle shadow-xs"
+          role="tablist"
+          aria-label="Smart Assistant Views"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobilePane === 'chat'}
+            onClick={() => setMobilePane('chat')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+              mobilePane === 'chat'
+                ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
+          >
+            Ask Helper
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobilePane === 'draft'}
+            onClick={() => setMobilePane('draft')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+              mobilePane === 'draft'
+                ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
+          >
+            Voice Drafter
+          </button>
+        </div>
+      </div>
+
+      <section
+        className={`${mobilePane === 'chat' ? 'block' : 'hidden'} lg:h-full lg:flex lg:flex-col lg:min-h-0 fso-card rounded-2xl p-4 space-y-3`}
+      >
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-xl bg-brand-soft text-brand ring-1 ring-brand-border">
@@ -302,7 +341,9 @@ export default function AgentPage() {
         </form>
       </section>
 
-      <section className="lg:h-full lg:overflow-y-auto pane-scroll fso-card rounded-2xl p-4 space-y-3 relative">
+      <section
+        className={`${mobilePane === 'draft' ? 'block' : 'hidden'} lg:block lg:h-full lg:overflow-y-auto pane-scroll fso-card rounded-2xl p-4 space-y-3 relative`}
+      >
         <div className="flex items-center gap-2.5">
           <div className="p-2 rounded-xl bg-amber-500/10 text-amber-600 ring-1 ring-amber-500/20">
             <Sparkles className="w-5 h-5" />
