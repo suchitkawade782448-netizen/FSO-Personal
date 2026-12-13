@@ -62,9 +62,11 @@ const ShopListItem = memo(function ShopListItem({
             : 'border-line-subtle bg-surface hover:bg-surface-muted/70'
       }`}
     >
-      <div className="flex items-start justify-between gap-2 min-w-0">
-        <div className="text-xs sm:text-sm font-bold text-ink truncate min-w-0">{shop.shopName}</div>
-        <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border shrink-0 ${badge.cls}`}>
+      <div className="flex flex-wrap items-start justify-between gap-1.5 min-w-0">
+        <div className="text-xs sm:text-sm font-bold text-ink leading-snug break-words min-w-[160px] flex-1">
+          {shop.shopName}
+        </div>
+        <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border whitespace-nowrap shrink-0 ${badge.cls}`}>
           {badge.label}
         </span>
       </div>
