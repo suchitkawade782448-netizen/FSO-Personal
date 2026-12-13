@@ -7,7 +7,7 @@ import type {
   LegalCaseRecord,
   OfficerProfile,
   SampleRecord,
-  StoredFile,
+  StoredFileMeta,
 } from './types';
 
 export type WorkflowStageState = 'not_started' | 'in_progress' | 'completed' | 'needs_attention';
@@ -59,7 +59,7 @@ export interface WorkflowGuidanceModel {
 export interface WorkflowComputeInput {
   pathname: string;
   shops: FboShop[];
-  files: StoredFile[];
+  files: StoredFileMeta[];
   inspections: InspectionRecord[];
   samples: SampleRecord[];
   cases: LegalCaseRecord[];

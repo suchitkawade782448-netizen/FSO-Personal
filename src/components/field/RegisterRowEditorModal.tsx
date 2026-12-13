@@ -5,6 +5,7 @@ import { CheckCircle2, Store, UserPlus, X } from 'lucide-react';
 import ModalPortal from '@/components/ui/ModalPortal';
 import { todayISO } from '@/lib/db';
 import { saveFullRegisterEntry, CUSTOM_REGISTER_COL_PREFIX } from '@/lib/registerSync';
+import { isValidIsoDate, sanitizeFssaiInput, validateFssaiOptional } from '@/lib/validation';
 import type { FboShop, InspectionRecord } from '@/lib/types';
 
 interface RegisterRowEditorModalProps {
@@ -73,10 +74,24 @@ export default function RegisterRowEditorModal({
     return initial;
   });
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!shopName.trim()) return;
+    setFormError(null);
+    if (!shopName.trim()) {
+      setFormError('Enter Firm / Shop Name first.');
+      return;
+    }
+    const fssaiErr = validateFssaiOptional(fssaiNo);
+    if (fssaiErr) {
+      setFormError(fssaiErr);
+      return;
+    }
+    if (!isValidIsoDate(visitDate)) {
+      setFormError('Enter a valid Inspection Date.');
+      return;
+    }
     setSaving(true);
     try {
       await saveFullRegisterEntry({
@@ -111,8 +126,10 @@ export default function RegisterRowEditorModal({
       onSaved(
         existingInspection
           ? `Updated "${shopName.trim()}" & synced Shop Folder dates and Alerts!`
-          : `Added "${shopName.trim()}" (${assigneeName || 'Assigned'}) & updated Shop Folders and Alerts!`
+          : `Added "${shopName.trim()}" (${assigneeName || 'Unassigned'}) & updated Shop Folders and Alerts!`
       );
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to save register entry.');
     } finally {
       setSaving(false);
     }
@@ -169,26 +186,39 @@ export default function RegisterRowEditorModal({
             <span className="font-semibold text-ink-secondary">Licence No. (14-digit FSSAI)</span>
             <input
               type="text"
+              inputMode="numeric"
+              maxLength={14}
               value={fssaiNo}
-              onChange={(e) => setFssaiNo(e.target.value.replace(/\s+/g, ''))}
+              onChange={(e) => setFssaiNo(sanitizeFssaiInput(e.target.value))}
               placeholder="11521003000071"
               className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
             />
           </label>
 
           <div className="space-y-1">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-ink-secondary">Assigned Officer (Assignee)</span>
-              {myOfficerName && assigneeName !== myOfficerName && (
-                <button
-                  type="button"
-                  onClick={() => setAssigneeName(myOfficerName)}
-                  className="inline-flex items-center gap-1 text-[10px] font-bold text-brand hover:underline cursor-pointer"
-                >
-                  <UserPlus className="w-3 h-3" />
-                  Assign to me
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {myOfficerName && assigneeName !== myOfficerName && (
+                  <button
+                    type="button"
+                    onClick={() => setAssigneeName(myOfficerName)}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold text-brand hover:underline cursor-pointer"
+                  >
+                    <UserPlus className="w-3 h-3" />
+                    Assign to me
+                  </button>
+                )}
+                {assigneeName && (
+                  <button
+                    type="button"
+                    onClick={() => setAssigneeName('')}
+                    className="text-[10px] font-semibold text-ink-muted hover:text-danger-ink hover:underline cursor-pointer"
+                  >
+                    Unassign
+                  </button>
+                )}
+              </div>
             </div>
             <input
               type="text"
@@ -349,12 +379,12 @@ export default function RegisterRowEditorModal({
             />
           </label>
           <label className="space-y-1">
-            <span className="font-semibold text-ink-secondary">Post Inspection / Appeal / Susp.</span>
+            <span className="font-semibold text-ink-secondary">Post Inspection Date / Note</span>
             <input
               type="text"
               value={postInspectionDate}
               onChange={(e) => setPostInspectionDate(e.target.value)}
-              placeholder="Optional date/note"
+              placeholder="YYYY-MM-DD or short note"
               className="w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface text-ink"
             />
           </label>
@@ -439,6 +469,12 @@ export default function RegisterRowEditorModal({
           </div>
         )}
         </div>
+
+        {formError && (
+          <div role="alert" className="mx-4 mb-2 p-2.5 rounded-xl bg-danger-bg border border-danger-border text-xs text-danger-ink">
+            {formError}
+          </div>
+        )}
 
         <div className="shrink-0 flex justify-end gap-2 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-line-subtle bg-surface-muted/70">
           <button

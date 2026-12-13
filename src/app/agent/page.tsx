@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -116,6 +116,17 @@ export default function AgentPage() {
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
 
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore if already stopped
+      }
+      recognitionRef.current = null;
+    };
+  }, []);
+
   async function handleAskVault(textToAsk?: string) {
     const query = (textToAsk ?? chatInput).trim();
     if (!query) return;
@@ -168,7 +179,12 @@ export default function AgentPage() {
     rec.onend = () => setListening(false);
     recognitionRef.current = rec;
     setListening(true);
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+      setAiNotice('Could not start microphone dictation. Check browser mic permissions and try again.');
+    }
   }
 
   function handleOpenMaskPreview() {
@@ -246,7 +262,7 @@ export default function AgentPage() {
   return (
     <div className="space-y-3 lg:space-y-0 lg:h-full lg:grid lg:grid-cols-2 lg:gap-4 lg:min-h-0">
       {/* Sticky Mobile Switcher: Ask Helper | Voice Drafter */}
-      <div className="lg:hidden sticky top-[49px] z-20 -mx-1 px-1 py-1.5 bg-canvas/95 backdrop-blur-md">
+      <div className="lg:hidden sticky top-[49px] md:top-0 z-20 -mx-1 px-1 py-1.5 bg-canvas">
         <div
           className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-surface border border-line-subtle shadow-xs"
           role="tablist"

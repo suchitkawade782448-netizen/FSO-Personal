@@ -8,6 +8,7 @@ import ModalPortal from '@/components/ui/ModalPortal';
 import ThemeSelect from '@/components/ui/ThemeSelect';
 import { addDaysISO, db, todayISO, uid } from '@/lib/db';
 import { findMatchingShop } from '@/lib/fileExtractor';
+import { isValidIsoDate, sanitizeFssaiInput, validateFssaiOptional } from '@/lib/validation';
 import type { FboShop, InspectionRecord, VisitOutcome } from '@/lib/types';
 
 export function VisitEntryForm({
@@ -39,6 +40,7 @@ export function VisitEntryForm({
   const [notes, setNotes] = useState(existingInspection?.notes || '');
   const [saving, setSaving] = useState(false);
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const isCreatingNewShop = !existingInspection && (newShopMode || shops.length === 0);
   const effectiveShopId = shopId || shops[0]?.id || '';
@@ -46,7 +48,22 @@ export function VisitEntryForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!canSubmit) return;
+    setFormError(null);
+    if (!canSubmit) {
+      setFormError(isCreatingNewShop ? 'Enter the new Shop / FBO Name first.' : 'Select a Shop / FBO first.');
+      return;
+    }
+    if (!isValidIsoDate(visitDate)) {
+      setFormError('Enter a valid Visit Date.');
+      return;
+    }
+    if (isCreatingNewShop) {
+      const fssaiErr = validateFssaiOptional(newShopFssai);
+      if (fssaiErr) {
+        setFormError(fssaiErr);
+        return;
+      }
+    }
     setSaving(true);
     setSavedBanner(null);
     try {
@@ -166,6 +183,8 @@ export function VisitEntryForm({
       }
       setSavedBanner(msg);
       onSaved?.(msg);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to save visit record.');
     } finally {
       setSaving(false);
     }
@@ -173,6 +192,11 @@ export function VisitEntryForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3 text-xs">
+      {formError && (
+        <div role="alert" className="p-2.5 rounded-xl bg-danger-bg border border-danger-border text-[11px] text-danger-ink">
+          {formError}
+        </div>
+      )}
       {savedBanner && (
         <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-success-bg border border-success-border text-[11px] text-success-ink">
           <span className="inline-flex items-center gap-1.5 font-medium">
@@ -223,7 +247,7 @@ export function VisitEntryForm({
                 inputMode="numeric"
                 maxLength={14}
                 value={newShopFssai}
-                onChange={(e) => setNewShopFssai(e.target.value.replace(/\D/g, '').slice(0, 14))}
+                onChange={(e) => setNewShopFssai(sanitizeFssaiInput(e.target.value))}
                 placeholder="14-digit FSSAI No. (Optional)"
                 className="w-full px-3 py-1.5 rounded-lg border border-line bg-surface text-ink"
               />
@@ -354,7 +378,7 @@ export function VisitEntryForm({
         )}
         <button
           type="submit"
-          disabled={saving || !canSubmit}
+          disabled={saving}
           className="px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
         >
           {saving ? 'Saving...' : existingInspection ? 'Update Visit' : 'Save Visit / Notice'}

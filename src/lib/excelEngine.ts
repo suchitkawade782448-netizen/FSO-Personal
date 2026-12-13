@@ -1,4 +1,4 @@
-import ExcelJS from 'exceljs';
+import type ExcelJS from 'exceljs';
 import { db, formatDisplayDate } from './db';
 import { shareOrDownloadFile } from './caseExporter';
 import type { RegisterStage } from './registerParser';
@@ -8,7 +8,16 @@ import {
   getEffectiveOfficer,
   isRecordForOfficer,
 } from './registerSync';
-import type { FboShop, InspectionRecord, StoredFile } from './types';
+import type { FboShop, InspectionRecord, StoredFileMeta } from './types';
+
+let excelJsModulePromise: Promise<typeof ExcelJS> | null = null;
+
+async function getExcelJS(): Promise<typeof ExcelJS> {
+  if (!excelJsModulePromise) {
+    excelJsModulePromise = import('exceljs').then((m) => m.default);
+  }
+  return excelJsModulePromise;
+}
 
 export const OFFICIAL_REGISTER_HEADERS = [
   'Sr. No.',
@@ -57,7 +66,7 @@ export function formatDotDate(iso?: string): string {
 export function buildOfficialRegisterPreviewRows(params: {
   shops: FboShop[];
   inspections: InspectionRecord[];
-  files: StoredFile[];
+  files: StoredFileMeta[];
   scope: 'my' | 'all';
   statusFilter: 'all' | 'pending' | 'completed';
   activeOfficer?: string;
@@ -212,6 +221,7 @@ export async function buildMonthlyMisWorkbookBlob(monthPrefix: string): Promise<
   const survSampleCount = monthSamples.filter((s) => s.sampleType === 'surveillance').length;
   const totalSampleCost = monthSamples.reduce((sum, s) => sum + (s.retailCostRs || 0), 0);
 
+  const ExcelJS = await getExcelJS();
   const wb = new ExcelJS.Workbook();
   wb.creator = profile?.name || 'Maharashtra FDA FSO Assistant';
   wb.created = new Date();
@@ -373,6 +383,7 @@ export async function buildChargeHandoverWorkbookBlob(): Promise<{ blob: Blob; f
   const openSamples = samples.filter((s) => s.status !== 'safe');
   const openCases = cases.filter((c) => c.status !== 'closed');
 
+  const ExcelJS = await getExcelJS();
   const wb = new ExcelJS.Workbook();
   wb.creator = profile?.name || 'Maharashtra FDA FSO Assistant';
 
@@ -541,6 +552,7 @@ export async function buildCombinedRegisterWorkbookBlob(
     notice_pending: enriched.filter((x) => x.stage === 'notice_pending').length,
   };
 
+  const ExcelJS = await getExcelJS();
   const wb = new ExcelJS.Workbook();
   wb.creator = activeOfficer || 'Maharashtra FDA FSO Assistant';
   wb.created = new Date();
@@ -756,6 +768,7 @@ export async function buildExactFormatCombinedRegisterBlob(params: {
   activeOfficer?: string;
   customColumns?: string[];
 }): Promise<{ blob: Blob; fileName: string }> {
+  const ExcelJS = await getExcelJS();
   const wb = new ExcelJS.Workbook();
   wb.creator = params.activeOfficer || 'Maharashtra FDA FSO Assistant';
   wb.created = new Date();
@@ -807,6 +820,7 @@ export async function exportExactFormatCombinedRegister(params: {
 }
 
 export async function buildWorkbookBlobFromRows(sheetName: string, rows: string[][]): Promise<Blob> {
+  const ExcelJS = await getExcelJS();
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(sheetName.slice(0, 30) || 'Sheet1');
   if (rows.length > 0) {

@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   Download,
   ExternalLink,
+  History,
   Plus,
   Search,
   SlidersHorizontal,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import RegisterRowCard from '@/components/field/RegisterRowCard';
 import ThemeSelect from '@/components/ui/ThemeSelect';
+import { useWorkspaceSection } from '@/context/WorkspaceContext';
 import type { RegisterStage } from '@/lib/registerParser';
 import {
   collectCustomRegisterColumns,
@@ -29,7 +31,7 @@ import {
   untagInspections,
   updateRegisterCycleStatus,
 } from '@/lib/registerSync';
-import type { FboShop, InspectionRecord, OfficerProfile, StoredFile } from '@/lib/types';
+import type { FboShop, InspectionRecord, OfficerProfile, StoredFileMeta } from '@/lib/types';
 
 const CombinedReportPreviewModal = dynamic(
   () => import('@/components/field/CombinedReportPreviewModal'),
@@ -42,12 +44,16 @@ const RegisterRowEditorModal = dynamic(
   () => import('@/components/field/RegisterRowEditorModal'),
   { ssr: false }
 );
+const ImportHistoryDrawer = dynamic(
+  () => import('@/components/import/ImportHistoryDrawer'),
+  { ssr: false }
+);
 
 interface ImprovementRegisterPanelProps {
   profile?: OfficerProfile;
   shops: FboShop[];
   inspections: InspectionRecord[];
-  files: StoredFile[];
+  files: StoredFileMeta[];
   onTriggerUploadRegister?: () => void;
 }
 
@@ -60,9 +66,22 @@ export default function ImprovementRegisterPanel({
   files,
   onTriggerUploadRegister,
 }: ImprovementRegisterPanelProps) {
-  const [officerFilter, setOfficerFilter] = useState<'my' | 'tagged_to_me' | 'unassigned' | 'all' | string>('my');
-  const [stageFilter, setStageFilter] = useState<StageFilter>('all_pending');
-  const [search, setSearch] = useState('');
+  const { draft: reportsDraft, update: updateReportsDraft } = useWorkspaceSection('reports');
+  const officerFilter = (reportsDraft.registerOfficer || 'my') as 'my' | 'tagged_to_me' | 'unassigned' | 'all' | string;
+  const stageFilter = (reportsDraft.registerStage || 'all_pending') as StageFilter;
+  const search = reportsDraft.registerSearch || '';
+  const setOfficerFilter = useCallback(
+    (val: string) => updateReportsDraft({ registerOfficer: val }),
+    [updateReportsDraft]
+  );
+  const setStageFilter = useCallback(
+    (val: StageFilter) => updateReportsDraft({ registerStage: val }),
+    [updateReportsDraft]
+  );
+  const setSearch = useCallback(
+    (val: string) => updateReportsDraft({ registerSearch: val }),
+    [updateReportsDraft]
+  );
   const deferredSearch = useDeferredValue(search);
   const [visibleLimit, setVisibleLimit] = useState(50);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -76,7 +95,8 @@ export default function ImprovementRegisterPanel({
     inspection?: InspectionRecord;
     shop?: FboShop;
   } | null>(null);
-  const [previewExcelFile, setPreviewExcelFile] = useState<StoredFile | null>(null);
+  const [previewExcelFile, setPreviewExcelFile] = useState<StoredFileMeta | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [reportPreviewOpen, setReportPreviewOpen] = useState<{
     scope: 'my' | 'all';
     status: 'all' | 'pending' | 'completed';
@@ -285,7 +305,7 @@ export default function ImprovementRegisterPanel({
   return (
     <div className="space-y-2.5 lg:space-y-3 lg:flex lg:flex-col lg:min-h-0 lg:h-full">
       {/* Mobile-Sticky Organized Header, Action Toolbar, Tabs & Search */}
-      <div className="sticky top-[95px] z-10 lg:static shrink-0 bg-canvas/95 backdrop-blur-md -mx-3 px-3 pt-1 pb-1.5 border-b border-line-subtle/50 lg:bg-transparent lg:backdrop-blur-none lg:mx-0 lg:px-0 lg:pt-0 lg:pb-0 lg:border-b-0">
+      <div className="sticky top-[95px] z-10 md:static shrink-0 bg-canvas -mx-3 px-3 pt-1 pb-1.5 border-b border-line-subtle/50 md:bg-transparent md:mx-0 md:px-0 md:pt-0 md:pb-0 md:border-b-0">
         <div className="fso-card bg-surface rounded-2xl border border-line-subtle p-2.5 sm:p-3.5 space-y-2">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div className="min-w-0 flex items-center justify-between gap-2 sm:block">
@@ -346,6 +366,15 @@ export default function ImprovementRegisterPanel({
               )}
               <button
                 type="button"
+                onClick={() => setHistoryOpen(true)}
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer whitespace-nowrap"
+                title="View Smart Excel Import History & Deferred Review Queue"
+              >
+                <History className="w-3.5 h-3.5 text-brand shrink-0" />
+                <span>Import History</span>
+              </button>
+              <button
+                type="button"
                 disabled={inspections.length === 0}
                 onClick={() =>
                   setReportPreviewOpen({
@@ -359,7 +388,7 @@ export default function ImprovementRegisterPanel({
                   })
                 }
                 className={`${
-                  registerExcelFiles.length === 0 ? 'col-span-2 sm:col-span-1' : ''
+                  registerExcelFiles.length > 0 ? 'col-span-2 sm:col-span-1' : ''
                 } inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap`}
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
@@ -743,6 +772,7 @@ export default function ImprovementRegisterPanel({
           onClose={() => setReportPreviewOpen(null)}
         />
       )}
+      {historyOpen && <ImportHistoryDrawer onClose={() => setHistoryOpen(false)} />}
     </div>
   );
 }

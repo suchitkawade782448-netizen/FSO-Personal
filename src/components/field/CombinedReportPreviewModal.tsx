@@ -28,13 +28,13 @@ import {
   removeCustomRegisterColumn,
   updateCustomRegisterCell,
 } from '@/lib/registerSync';
-import type { FboShop, InspectionRecord, OfficerProfile, StoredFile } from '@/lib/types';
+import type { FboShop, InspectionRecord, OfficerProfile, StoredFileMeta } from '@/lib/types';
 
 interface CombinedReportPreviewModalProps {
   profile?: OfficerProfile;
   shops: FboShop[];
   inspections: InspectionRecord[];
-  files: StoredFile[];
+  files: StoredFileMeta[];
   initialScope?: 'my' | 'all';
   initialStatusFilter?: 'all' | 'pending' | 'completed';
   onClose: () => void;

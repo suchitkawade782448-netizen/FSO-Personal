@@ -12,7 +12,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import MarathiTextArea from '@/components/field/MarathiTextArea';
-import type { RenderedDocModel, RenderedDocTable } from '@/lib/docxEngine';
+import { useAutoResetConfirm } from '@/hooks/useAutoResetConfirm';
+import type { RenderedDocModel, RenderedDocTable } from '@/lib/docPreviewModel';
 
 interface DocumentCanvasProps {
   model: RenderedDocModel;
@@ -48,6 +49,7 @@ function DocumentCanvas({
   onChangeModel,
   onResetToTemplate,
 }: DocumentCanvasProps) {
+  const { armedId: confirmSigIdx, arm: armConfirmSig, reset: resetConfirmSig } = useAutoResetConfirm();
   function updateDoc(patch: Partial<RenderedDocModel>) {
     onChangeModel({ ...cloneDocModel(model), ...patch });
   }
@@ -582,11 +584,23 @@ function DocumentCanvas({
                     />
                     <button
                       type="button"
-                      aria-label="Remove signature block"
-                      onClick={() => updateDoc({ signatures: model.signatures.filter((_, i) => i !== idx) })}
-                      className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                      aria-label={confirmSigIdx === String(idx) ? 'Confirm remove signature block' : 'Remove signature block'}
+                      onClick={() => {
+                        const key = String(idx);
+                        if (confirmSigIdx !== key) {
+                          armConfirmSig(key);
+                          return;
+                        }
+                        resetConfirmSig();
+                        updateDoc({ signatures: model.signatures.filter((_, i) => i !== idx) });
+                      }}
+                      className={`p-1 rounded transition-colors cursor-pointer ${
+                        confirmSigIdx === String(idx)
+                          ? 'bg-rose-600 text-white px-2 text-[10px] font-semibold'
+                          : 'text-slate-400 hover:text-rose-600'
+                      }`}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      {confirmSigIdx === String(idx) ? 'Remove?' : <Trash2 className="w-3.5 h-3.5" />}
                     </button>
                   </div>
                 ) : (

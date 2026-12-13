@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fso-assistant-v7';
+const CACHE_NAME = 'fso-assistant-v8';
 
 const PRECACHE_URLS = [
   '/',
@@ -26,6 +26,9 @@ const PRECACHE_URLS = [
   '/templates/Form_VA_Sampling_Notice_Template.docx',
   '/data/fssReference.json',
   '/pdf.worker.min.mjs',
+  '/tessdata/worker.min.js',
+  '/tessdata/eng.traineddata.gz',
+  '/tessdata/mar.traineddata.gz',
 ];
 
 self.addEventListener('install', (event) => {
@@ -67,6 +70,7 @@ self.addEventListener('fetch', (event) => {
     (!isLocalDev && url.pathname.startsWith('/_next/static/')) ||
     url.pathname.startsWith('/data/') ||
     url.pathname.startsWith('/templates/') ||
+    url.pathname.startsWith('/tessdata/') ||
     url.pathname.startsWith('/icons/') ||
     url.pathname === '/pdf.worker.min.mjs' ||
     url.pathname === '/manifest.json'
@@ -75,7 +79,7 @@ self.addEventListener('fetch', (event) => {
       caches.match(request).then((cached) => {
         const networkFetch = fetch(request)
           .then((response) => {
-            if (response && response.ok) {
+            if (response && response.ok && !response.redirected) {
               const copy = response.clone();
               caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
             }
@@ -88,11 +92,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // App pages: network-first with full offline cache fallback
+  // App pages: network-first with offline cache fallback (never cache /login redirects)
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response && response.ok) {
+        const resPath = new URL(response.url || request.url).pathname;
+        if (response && response.ok && !response.redirected && resPath !== '/login') {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
         }

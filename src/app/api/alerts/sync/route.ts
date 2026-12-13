@@ -7,6 +7,29 @@ import {
   upsertDeviceSchedule,
 } from '@/lib/server/alertScheduleStore';
 
+const ALLOWED_ALERT_KINDS = new Set<MaskedAlertScheduleItem['kind']>([
+  'reinspection',
+  'notice_overdue',
+  'foscos_close',
+  'notice_pending',
+  'sample_dispatch',
+  'sample_lab',
+  'sample_rfl',
+  'sec77_bar',
+  'case_hearing',
+]);
+
+function isValidPushSub(sub: StoredPushSubscription | null | undefined): sub is StoredPushSubscription {
+  if (!sub || typeof sub !== 'object') return false;
+  if (typeof sub.endpoint !== 'string' || !sub.endpoint.startsWith('https://') || sub.endpoint.length > 512) {
+    return false;
+  }
+  if (!sub.keys || typeof sub.keys.p256dh !== 'string' || typeof sub.keys.auth !== 'string') {
+    return false;
+  }
+  return sub.keys.p256dh.length > 0 && sub.keys.p256dh.length <= 256 && sub.keys.auth.length > 0 && sub.keys.auth.length <= 128;
+}
+
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
@@ -20,8 +43,17 @@ export async function POST(req: Request) {
     };
 
     const deviceId = (body.deviceId || '').trim();
-    if (!deviceId || deviceId.length > 96) {
+    if (!deviceId || deviceId.length > 96 || !/^[a-zA-Z0-9_-]+$/.test(deviceId)) {
       return NextResponse.json({ ok: false, error: 'Invalid deviceId.' }, { status: 400 });
+    }
+
+    if (body.pushSubscription && !isValidPushSub(body.pushSubscription)) {
+      return NextResponse.json({ ok: false, error: 'Invalid pushSubscription payload.' }, { status: 400 });
+    }
+
+    const telegramChatId = body.telegramChatId?.trim();
+    if (telegramChatId && !/^-?\d{4,20}$/.test(telegramChatId)) {
+      return NextResponse.json({ ok: false, error: 'Invalid Telegram chat ID format.' }, { status: 400 });
     }
 
     const existing = await getDeviceSchedule(deviceId);
@@ -29,9 +61,9 @@ export async function POST(req: Request) {
       ? body.items.slice(0, 100).map((it) => ({
           id: String(it.id || '').slice(0, 64),
           shopLabel: String(it.shopLabel || 'Shop Folder').slice(0, 48),
-          kind: it.kind,
+          kind: ALLOWED_ALERT_KINDS.has(it.kind) ? it.kind : ('notice_pending' as const),
           title: String(it.title || 'Due Task').slice(0, 100),
-          dueDate: String(it.dueDate || '').slice(0, 16),
+          dueDate: /^\d{4}-\d{2}-\d{2}$/.test(String(it.dueDate || '')) ? String(it.dueDate) : '',
           urgency: it.urgency === 'urgent' ? 'urgent' : 'upcoming',
           route: String(it.route || '/').startsWith('/') ? String(it.route).slice(0, 96) : '/',
         }))
@@ -41,7 +73,7 @@ export async function POST(req: Request) {
       deviceId,
       enabled: Boolean(body.enabled),
       telegramEnabled: Boolean(body.telegramEnabled),
-      telegramChatId: body.telegramChatId?.trim() || undefined,
+      telegramChatId: telegramChatId || undefined,
       webPushEnabled: Boolean(body.webPushEnabled),
       pushSubscription: body.pushSubscription || null,
       items: sanitizedItems,

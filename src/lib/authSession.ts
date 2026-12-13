@@ -1,11 +1,20 @@
 export const SESSION_COOKIE_NAME = 'fso_session';
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 days
 
+const DEV_RUNTIME_SECRET =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? `dev-${crypto.randomUUID()}`
+    : `dev-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 function getSigningSecret(): string {
   const explicit = (process.env.AUTH_SECRET || '').trim();
   if (explicit) return explicit;
-  const fallback = `${process.env.FSO_ACCESS_PASSWORD || ''}:${process.env.CRON_SECRET || ''}`;
-  return fallback || 'fso-dev-ephemeral-secret';
+  const passwordSecret = (process.env.FSO_ACCESS_PASSWORD || '').trim();
+  if (passwordSecret) return `fso-pwd:${passwordSecret}`;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('AUTH_SECRET or FSO_ACCESS_PASSWORD must be configured in production.');
+  }
+  return DEV_RUNTIME_SECRET;
 }
 
 export function isAuthConfigured(): boolean {

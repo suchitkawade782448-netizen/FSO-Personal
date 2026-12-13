@@ -24,20 +24,21 @@ import {
 } from 'lucide-react';
 import ModalPortal from '@/components/ui/ModalPortal';
 import ThemeSelect from '@/components/ui/ThemeSelect';
+import { useAutoResetConfirm } from '@/hooks/useAutoResetConfirm';
 import { downloadBlob, shareOrDownloadFile } from '@/lib/caseExporter';
-import { db, formatBytes } from '@/lib/db';
+import { db, formatBytes, getFileBlob } from '@/lib/db';
 import { buildWorkbookBlobFromRows } from '@/lib/excelEngine';
 import { isExtractedPdfTextGarbled, parseCsvRows } from '@/lib/fileExtractor';
 import { streamParseXlsxWorkbook } from '@/lib/registerParser';
 import { syncUploadedFileMetadataToShop } from '@/lib/registerSync';
 import { renderPdfPreviewPages, runScanOcrOnFile } from '@/lib/scanOcr';
-import { DOC_CATEGORY_OPTIONS, type DocCategory, type FboShop, type StoredFile } from '@/lib/types';
+import { DOC_CATEGORY_OPTIONS, type DocCategory, type FboShop, type StoredFileMeta } from '@/lib/types';
 
 interface FilePreviewModalProps {
-  file: StoredFile;
+  file: StoredFileMeta;
   shops: FboShop[];
-  files?: StoredFile[];
-  onSelectFile?: (file: StoredFile) => void;
+  files?: StoredFileMeta[];
+  onSelectFile?: (file: StoredFileMeta) => void;
   onClose: () => void;
 }
 
@@ -74,6 +75,7 @@ function FilePreviewBody({
   onSelectFile,
   onClose,
 }: FilePreviewModalProps) {
+  const [resolvedBlob, setResolvedBlob] = useState<Blob | null>(() => file.blob || null);
   const [objectUrl, setObjectUrl] = useState<string>('');
   const [assignedShopId, setAssignedShopId] = useState<string>(file.shopId || '');
   const [docCategory, setDocCategory] = useState<DocCategory>(file.docCategory);
@@ -89,7 +91,8 @@ function FilePreviewBody({
   const [ocrBusy, setOcrBusy] = useState(false);
   const [savingMeta, setSavingMeta] = useState(false);
   const [ocrStatus, setOcrStatus] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const { armedId: confirmDeleteId, arm: armDelete, reset: resetDelete } = useAutoResetConfirm();
+  const confirmDelete = confirmDeleteId === file.id;
 
   const isImage = file.mimeType.startsWith('image/');
   const isPdf = file.fileExt === 'pdf' || file.mimeType === 'application/pdf';
@@ -115,23 +118,30 @@ function FilePreviewBody({
 
   useEffect(() => {
     let cancelled = false;
-    const url = URL.createObjectURL(file.blob);
-    queueMicrotask(() => {
-      if (!cancelled) setObjectUrl(url);
-    });
+    let activeUrl = '';
+
+    const loadAndUrl = async () => {
+      const blob = file.blob || (await getFileBlob(file.id));
+      if (!blob || cancelled) return;
+      setResolvedBlob(blob);
+      activeUrl = URL.createObjectURL(blob);
+      setObjectUrl(activeUrl);
+    };
+
+    loadAndUrl().catch(() => {});
     return () => {
       cancelled = true;
-      URL.revokeObjectURL(url);
+      if (activeUrl) URL.revokeObjectURL(activeUrl);
     };
-  }, [file]);
+  }, [file.id, file.blob]);
 
   useEffect(() => {
-    if (!isPdf) return;
+    if (!isPdf || !resolvedBlob) return;
     let cancelled = false;
     const renderKey = `${file.id}:${pdfMaxPages}`;
     (async () => {
       try {
-        const res = await renderPdfPreviewPages(file.blob, {
+        const res = await renderPdfPreviewPages(resolvedBlob, {
           maxPages: pdfMaxPages,
           scale: 1.65,
         });
@@ -153,15 +163,15 @@ function FilePreviewBody({
     return () => {
       cancelled = true;
     };
-  }, [file, isPdf, pdfMaxPages]);
+  }, [file.id, resolvedBlob, isPdf, pdfMaxPages]);
 
   useEffect(() => {
-    if (!isSpreadsheet) return;
+    if (!isSpreadsheet || !resolvedBlob) return;
     let cancelled = false;
     (async () => {
       try {
         if (file.fileExt === 'csv') {
-          const text = await file.blob.text();
+          const text = await resolvedBlob.text();
           const rows = parseCsvRows(text);
           if (!cancelled) {
             setAllSheets([{ name: 'CSV Sheet', rows }]);
@@ -169,7 +179,7 @@ function FilePreviewBody({
             setActiveSheetName('CSV Sheet');
           }
         } else {
-          const buf = await file.blob.arrayBuffer();
+          const buf = await resolvedBlob.arrayBuffer();
           const parsed = await streamParseXlsxWorkbook(buf);
           if (!cancelled && parsed.length > 0) {
             setAllSheets(parsed);
@@ -186,7 +196,7 @@ function FilePreviewBody({
     return () => {
       cancelled = true;
     };
-  }, [file, isSpreadsheet]);
+  }, [file.id, file.fileExt, resolvedBlob, isSpreadsheet]);
 
   const currentSheetRows = useMemo(() => {
     return allSheets.find((s) => s.name === activeSheetName)?.rows || [];
@@ -249,9 +259,12 @@ function FilePreviewBody({
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         extractedText: nextText,
       });
+      setResolvedBlob(nextBlob);
       setExtractedText(nextText);
       setSheetDirty(false);
       setOcrStatus('Saved edited Excel workbook directly in your app Vault!');
+    } catch (err) {
+      setOcrStatus(err instanceof Error ? err.message : 'Failed to save Excel workbook.');
     } finally {
       setSavingSheet(false);
     }
@@ -272,8 +285,23 @@ function FilePreviewBody({
       });
       setEditingContent(false);
       setOcrStatus('Saved document changes & synced Shop Folder dates + Alerts!');
+    } catch (err) {
+      setOcrStatus(err instanceof Error ? err.message : 'Failed to save document metadata.');
     } finally {
       setSavingMeta(false);
+    }
+  }
+
+  async function handleExportAction(mode: 'download' | 'share') {
+    const blob = resolvedBlob || (await getFileBlob(file.id));
+    if (!blob) {
+      setOcrStatus('File binary not found in local storage.');
+      return;
+    }
+    if (mode === 'download') {
+      downloadBlob(blob, file.fileName);
+    } else {
+      await shareOrDownloadFile(blob, file.fileName, file.fileName);
     }
   }
 
@@ -281,7 +309,12 @@ function FilePreviewBody({
     setOcrBusy(true);
     setOcrStatus(null);
     try {
-      const res = await runScanOcrOnFile(file.blob, file.fileName, file.mimeType, shops, 'eng+mar');
+      const blob = resolvedBlob || (await getFileBlob(file.id));
+      if (!blob) {
+        setOcrStatus('File content could not be loaded for OCR.');
+        return;
+      }
+      const res = await runScanOcrOnFile(blob, file.fileName, file.mimeType, shops, 'eng+mar');
       if (!res.text) {
         setOcrStatus('OCR finished — no readable text found on this page.');
         return;
@@ -311,9 +344,10 @@ function FilePreviewBody({
 
   async function handleDelete() {
     if (!confirmDelete) {
-      setConfirmDelete(true);
+      armDelete(file.id);
       return;
     }
+    resetDelete();
     await db.files.delete(file.id);
     onClose();
   }
@@ -527,7 +561,7 @@ function FilePreviewBody({
                     <div>Preview unavailable inline for this PDF encoding.</div>
                     <button
                       type="button"
-                      onClick={() => shareOrDownloadFile(file.blob, file.fileName, file.fileName)}
+                      onClick={() => handleExportAction('share')}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg cursor-pointer"
                     >
                       <Share2 className="w-3.5 h-3.5" />
@@ -921,7 +955,7 @@ function FilePreviewBody({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => downloadBlob(file.blob, file.fileName)}
+            onClick={() => handleExportAction('download')}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-surface border border-line text-ink hover:bg-canvas cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
@@ -929,7 +963,7 @@ function FilePreviewBody({
           </button>
           <button
             type="button"
-            onClick={() => shareOrDownloadFile(file.blob, file.fileName, file.fileName)}
+            onClick={() => handleExportAction('share')}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover cursor-pointer"
           >
             <Share2 className="w-3.5 h-3.5" />

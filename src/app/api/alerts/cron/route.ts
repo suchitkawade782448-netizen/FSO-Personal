@@ -9,7 +9,9 @@ import {
 
 function isAuthorizedCronRequest(req: Request): boolean {
   const secret = (process.env.CRON_SECRET || '').trim();
-  if (!secret) return true;
+  if (!secret) {
+    return process.env.NODE_ENV !== 'production' && process.env.ALLOW_UNAUTHENTICATED_CRON === 'true';
+  }
   const auth = req.headers.get('authorization') || '';
   return auth === `Bearer ${secret}`;
 }
@@ -19,7 +21,8 @@ async function runDailyNotifications(req: Request) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
-  const force = new URL(req.url).searchParams.get('force') === '1';
+  const secretConfigured = Boolean((process.env.CRON_SECRET || '').trim());
+  const force = secretConfigured && new URL(req.url).searchParams.get('force') === '1';
   const dateIst = todayIstISO();
   const schedules = await listAllDeviceSchedules();
 

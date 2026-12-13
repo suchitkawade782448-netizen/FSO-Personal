@@ -13,7 +13,7 @@ import {
 } from 'chart.js';
 import { Bar, Doughnut } from 'react-chartjs-2';
 import { getThemeSnapshot, subscribeTheme, type AppTheme } from '@/config/theme';
-import type { DocCategory, FboShop, InspectionRecord, SampleRecord, StoredFile } from '@/lib/types';
+import type { DocCategory, FboShop, InspectionRecord, SampleRecord, StoredFileMeta } from '@/lib/types';
 
 ChartJS.register(ArcElement, BarElement, CategoryScale, LinearScale, Tooltip, Legend);
 
@@ -346,7 +346,7 @@ export function DocumentVaultBars({
   files,
   onGroupClick,
 }: {
-  files: StoredFile[];
+  files: StoredFileMeta[];
   onGroupClick?: (label: string, cats: DocCategory[]) => void;
 }) {
   const theme = useSyncExternalStore<AppTheme>(subscribeTheme, getThemeSnapshot, () => 'light');

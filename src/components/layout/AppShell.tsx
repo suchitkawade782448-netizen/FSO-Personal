@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { ChevronsLeft, ChevronsRight, X } from 'lucide-react';
 import { NAV_ITEMS } from '@/config/navigation';
 import { getThemeSnapshot, setAppTheme, subscribeTheme } from '@/config/theme';
@@ -17,7 +17,6 @@ import {
   subscribeDriveState,
 } from '@/lib/googleDriveSync';
 import {
-  collectDueAlertsForNotification,
   getMobileNotifyPrefsServerSnapshot,
   getMobileNotifyPrefsSnapshot,
   sendTodayAlertsToTelegram,
@@ -68,6 +67,7 @@ function getPinConfiguredSnapshot(): boolean {
 
 function AppShellInner({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const isOnline = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, () => 'light');
   const isPinLocked = useSyncExternalStore(subscribePinStore, getPinLockedSnapshot, () => false);
@@ -80,18 +80,36 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   );
 
   const guidanceDrafts = useGuidanceDraftsSnapshot();
-  const { profile, shops, files, inspections, samples, cases, inboxFiles, dueAlertCount } =
+  const { profile, shops, files, inspections, samples, cases, inboxFiles, dueAlerts, dueAlertCount } =
     useFsoData();
 
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [alertsModalOpen, setAlertsModalOpen] = useState(false);
   const [newPinInput, setNewPinInput] = useState('');
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [hasPinConfigured, setHasPinConfigured] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerPath, setMobileDrawerPath] = useState<string | null>(null);
   const mobileDrawerOpen = mobileDrawerPath === pathname;
   const [nowMs, setNowMs] = useState(0);
+  const mobileNavContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth >= 768 && window.scrollY !== 0) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    const navWrap = mobileNavContainerRef.current;
+    if (!navWrap) return;
+    const activeEl = navWrap.querySelector<HTMLElement>('[data-nav-active="true"]');
+    if (activeEl) {
+      const targetLeft = Math.max(
+        0,
+        activeEl.offsetLeft - (navWrap.clientWidth - activeEl.clientWidth) / 2
+      );
+      navWrap.scrollTo({ left: targetLeft, behavior: 'auto' });
+    }
+  }, [pathname]);
 
   const inboxCount = inboxFiles.length;
 
@@ -141,22 +159,13 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     if (!syncEnabled && !autoTelegram) return;
 
     const timer = window.setTimeout(() => {
-      const dueItems = collectDueAlertsForNotification({
-        shops,
-        inspections,
-        samples,
-        cases,
-        activeOfficerName: profile?.registerFsoName,
-        includeAllOfficers: notifyPrefs.includeAllZoneAlerts,
-      });
-
       if (syncEnabled && notifyPrefs.deviceId) {
-        syncMaskedAlertSchedule({ items: dueItems, prefs: notifyPrefs }).catch(() => {});
+        syncMaskedAlertSchedule({ items: dueAlerts, prefs: notifyPrefs }).catch(() => {});
       }
 
       const today = todayISO();
-      if (autoTelegram && dueItems.length > 0 && notifyPrefs.lastAutoTelegramDate !== today) {
-        sendTodayAlertsToTelegram({ items: dueItems, prefs: notifyPrefs })
+      if (autoTelegram && dueAlerts.length > 0 && notifyPrefs.lastAutoTelegramDate !== today) {
+        sendTodayAlertsToTelegram({ items: dueAlerts, prefs: notifyPrefs })
           .then((res) => {
             if (res.ok) {
               updateMobileNotifyPrefs({ lastAutoTelegramDate: today });
@@ -167,10 +176,12 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     }, 1500);
 
     return () => window.clearTimeout(timer);
-  }, [shops, inspections, samples, cases, notifyPrefs, profile?.registerFsoName]);
+  }, [dueAlerts, notifyPrefs]);
 
   const openProfileModal = useCallback(() => {
     setHasPinConfigured(Boolean(localStorage.getItem('fso_pin_hash')));
+    setProfileError(null);
+    setNewPinInput('');
     if (profile) {
       setFormState({ ...profile });
     } else {
@@ -197,11 +208,26 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
     if (!formState) return;
+    setProfileError(null);
+    if (!formState.name.trim() && !(formState.registerFsoName || '').trim()) {
+      setProfileError('Enter Officer Full Name or Zone Register Name before saving.');
+      return;
+    }
+    const cleanPin = newPinInput.trim();
+    if (cleanPin && !/^\d{4,6}$/.test(cleanPin)) {
+      setProfileError('App Quick Lock PIN must be 4 to 6 numeric digits.');
+      return;
+    }
     setSavingProfile(true);
     try {
-      await db.profile.put({ ...formState, id: 'default', updatedAt: Date.now() });
-      const cleanPin = newPinInput.trim();
-      if (cleanPin && /^\d{4,6}$/.test(cleanPin)) {
+      await db.profile.put({
+        ...formState,
+        name: formState.name.trim(),
+        registerFsoName: formState.registerFsoName?.trim() || '',
+        id: 'default',
+        updatedAt: Date.now(),
+      });
+      if (cleanPin) {
         const hash = await sha256Pin(cleanPin);
         localStorage.setItem('fso_pin_hash', hash);
         sessionStorage.setItem('fso_pin_unlocked', '1');
@@ -210,6 +236,8 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
       }
       setNewPinInput('');
       setProfileModalOpen(false);
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Failed to save Officer Profile.');
     } finally {
       setSavingProfile(false);
     }
@@ -234,7 +262,15 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
 
   async function handleSignOut() {
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
-    window.location.href = '/login';
+    if (typeof caches !== 'undefined') {
+      try {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      } catch {
+        // ignore cache eviction errors
+      }
+    }
+    router.replace('/login');
   }
 
   if (pathname === '/login') {
@@ -244,7 +280,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   return (
     <div
       id="app-shell"
-      className="fso-mesh-bg min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden flex flex-col text-ink"
+      className="fso-mesh-bg min-h-[100dvh] md:h-[100dvh] md:overflow-hidden flex flex-col text-ink"
     >
       {/* Premium Sticky Top Bar */}
       <header className="no-print shrink-0 sticky top-0 z-30 bg-header backdrop-blur-md border-b border-line-subtle shadow-xs">
@@ -267,12 +303,12 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         />
       </header>
 
-      {/* Sidebar (Laptop & Desktop lg+) + Active Workspace */}
+      {/* Sidebar (Tablet, Scaled Laptop & Desktop md+) + Active Workspace */}
       <div className="flex-1 flex min-h-0 min-w-0">
         <aside
           aria-label="Primary Sidebar Navigation"
-          className={`no-print hidden lg:flex flex-col shrink-0 border-r border-line-subtle bg-surface/80 backdrop-blur-md transition-[width] duration-200 ease-out ${
-            sidebarCollapsed ? 'w-[68px]' : 'w-[224px]'
+          className={`no-print hidden md:flex flex-col shrink-0 h-full min-h-0 overflow-hidden border-r border-line-subtle bg-surface/95 transition-[width] duration-200 ease-out ${
+            sidebarCollapsed ? 'w-[68px]' : 'w-[196px] lg:w-[224px]'
           }`}
         >
           <nav className="flex-1 overflow-y-auto pane-scroll p-2.5 space-y-1">
@@ -295,6 +331,8 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
+                  onMouseEnter={() => router.prefetch(item.href)}
+                  onTouchStart={() => router.prefetch(item.href)}
                   title={`${item.label}${stage ? ` (${stage.statusDetail})` : ''} — ${item.hint}`}
                   className={`flex items-center ${
                     sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
@@ -376,7 +414,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         {/* Single Active Full-Width Workspace */}
         <main
           id="app-main"
-          className="flex-1 min-w-0 lg:min-h-0 lg:overflow-hidden px-3 sm:px-5 pt-2.5 pb-4 lg:pb-3"
+          className="flex-1 min-w-0 md:min-h-0 md:overflow-y-auto lg:overflow-hidden pane-scroll px-3 sm:px-5 pt-2.5 pb-4 lg:pb-3"
         >
           <div className="max-w-[1720px] mx-auto h-full min-h-0 min-w-0">
             {children}
@@ -384,13 +422,14 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
-      {/* 1-Tap Mobile Bottom Tab Bar — All 7 Tabs in Sequence (< lg) */}
+      {/* 1-Tap Mobile Bottom Tab Bar — All 7 Tabs in Sequence (< md) */}
       <nav
         aria-label="Mobile Bottom Navigation"
-        className="no-print lg:hidden shrink-0 sticky bottom-0 z-30 bg-header/95 backdrop-blur-md border-t border-line-subtle shadow-[0_-4px_16px_rgba(0,0,0,0.06)] px-1.5 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))]"
+        className="no-print md:hidden shrink-0 sticky bottom-0 z-30 bg-header border-t border-line-subtle shadow-[0_-4px_16px_rgba(0,0,0,0.06)] px-1.5 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))]"
       >
         <div
-          className="flex items-center gap-0.5 max-w-2xl mx-auto overflow-x-auto no-scrollbar"
+          ref={mobileNavContainerRef}
+          className="flex items-center gap-0.5 max-w-2xl mx-auto overflow-x-auto no-scrollbar relative"
         >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -410,11 +449,9 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                ref={(el) => {
-                  if (active && el) {
-                    el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'auto' });
-                  }
-                }}
+                data-nav-active={active ? 'true' : undefined}
+                onMouseEnter={() => router.prefetch(item.href)}
+                onTouchStart={() => router.prefetch(item.href)}
                 className={`relative flex-1 min-w-[49px] shrink-0 flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 rounded-xl text-[9.5px] font-semibold transition-colors ${
                   active
                     ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
@@ -557,13 +594,20 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
             </label>
 
             <div className="p-3 rounded-xl bg-surface-muted border border-line-subtle space-y-1.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-ink-secondary">App Security PIN (Optional 4–6 digits)</span>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold text-ink-secondary block">
+                    App Quick Lock PIN (Optional 4–6 digits)
+                  </span>
+                  <span className="text-[10px] text-ink-muted">
+                    Convenience privacy screen on this device (account password remains primary server gate).
+                  </span>
+                </div>
                 {hasPinConfigured && (
                   <button
                     type="button"
                     onClick={handleClearPin}
-                    className="text-[11px] font-semibold text-danger-ink hover:underline cursor-pointer"
+                    className="text-[11px] font-semibold text-danger-ink hover:underline cursor-pointer shrink-0"
                   >
                     Disable PIN
                   </button>
@@ -574,11 +618,20 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                 inputMode="numeric"
                 maxLength={6}
                 value={newPinInput}
-                onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, ''))}
+                onChange={(e) => {
+                  setProfileError(null);
+                  setNewPinInput(e.target.value.replace(/\D/g, ''));
+                }}
                 placeholder="Enter 4-6 digits to set/update PIN (leave blank to keep unchanged)"
                 className="w-full px-3 py-2 rounded-lg border border-line bg-surface text-ink"
               />
             </div>
+
+            {profileError && (
+              <div role="alert" className="p-2.5 rounded-xl bg-danger-bg border border-danger-border text-xs text-danger-ink">
+                {profileError}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line-subtle text-[11px] text-ink-muted">
               <span>

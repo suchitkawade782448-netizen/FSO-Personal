@@ -1,7 +1,13 @@
 import JSZip from 'jszip';
-import { db, formatDisplayDate, todayISO } from './db';
+import { db, ensureDefaultProfile, formatDisplayDate, todayISO } from './db';
 import { shareOrDownloadFile } from './caseExporter';
 import { buildChargeHandoverWorkbookBlob, buildMonthlyMisWorkbookBlob } from './excelEngine';
+import type {
+  ImportBatchRecord,
+  RecordChangeHistoryEntry,
+  RegisterColumnMappingProfile,
+  RegisterRecordEntity,
+} from './importEngine/types';
 import type {
   CustomTemplate,
   FboShop,
@@ -28,6 +34,10 @@ interface BackupPayload {
   inspections: InspectionRecord[];
   samples: SampleRecord[];
   cases: LegalCaseRecord[];
+  registerRecords?: RegisterRecordEntity[];
+  importBatches?: ImportBatchRecord[];
+  recordChangeHistory?: RecordChangeHistoryEntry[];
+  registerColumnMappings?: RegisterColumnMappingProfile[];
   fileManifest: BackupFileManifestItem[];
   templateManifest: BackupTemplateManifestItem[];
 }
@@ -56,7 +66,19 @@ export async function buildFullRestoreZipBlob(): Promise<{
   fileCount: number;
   shopCount: number;
 }> {
-  const [profile, shops, inspections, samples, cases, files, templates] = await Promise.all([
+  const [
+    profile,
+    shops,
+    inspections,
+    samples,
+    cases,
+    files,
+    templates,
+    registerRecords,
+    importBatches,
+    recordChangeHistory,
+    registerColumnMappings,
+  ] = await Promise.all([
     db.profile.toArray(),
     db.shops.toArray(),
     db.inspections.toArray(),
@@ -64,6 +86,10 @@ export async function buildFullRestoreZipBlob(): Promise<{
     db.cases.toArray(),
     db.files.toArray(),
     db.templates.toArray(),
+    db.registerRecords.toArray(),
+    db.importBatches.toArray(),
+    db.recordChangeHistory.toArray(),
+    db.registerColumnMappings.toArray(),
   ]);
 
   const zip = new JSZip();
@@ -89,13 +115,17 @@ export async function buildFullRestoreZipBlob(): Promise<{
   }
 
   const payload: BackupPayload = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     exportedAt: new Date().toISOString(),
     profile,
     shops,
     inspections,
     samples,
     cases,
+    registerRecords,
+    importBatches,
+    recordChangeHistory,
+    registerColumnMappings,
     fileManifest,
     templateManifest,
   };
@@ -117,6 +147,11 @@ export async function buildFullRestoreZipBlob(): Promise<{
   };
 }
 
+async function touchLastBackupAt() {
+  const existing = await ensureDefaultProfile();
+  await db.profile.put({ ...existing, lastBackupAt: Date.now() });
+}
+
 export async function exportFullMobileBackup(): Promise<{
   mode: 'shared' | 'downloaded';
   fileCount: number;
@@ -124,7 +159,7 @@ export async function exportFullMobileBackup(): Promise<{
 }> {
   const { blob, fileName, fileCount, shopCount } = await buildFullRestoreZipBlob();
   const mode = await shareOrDownloadFile(blob, fileName, 'Maharashtra FSO Mobile Backup');
-  await db.profile.update('default', { lastBackupAt: Date.now() });
+  await touchLastBackupAt();
   return { mode, fileCount, shopCount };
 }
 
@@ -319,7 +354,7 @@ export async function exportSystematicFolderZip(): Promise<{
 
   const fileName = `Maharashtra_FSO_Drive_Folders_${todayISO()}.zip`;
   const mode = await shareOrDownloadFile(outBlob, fileName, 'Maharashtra FSO Systematic Folder Backup');
-  await db.profile.update('default', { lastBackupAt: Date.now() });
+  await touchLastBackupAt();
   return { mode, entryCount: entries.length, shopCount };
 }
 
@@ -367,7 +402,7 @@ export async function exportToDeviceFolderPicker(): Promise<{
     writtenCount++;
   }
 
-  await db.profile.update('default', { lastBackupAt: Date.now() });
+  await touchLastBackupAt();
   return { folderName: `${chosenDir.name}/Maharashtra-FDA-FSO-Backup`, writtenCount };
 }
 
@@ -397,12 +432,19 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 function base64ToBytes(b64: string): Uint8Array {
-  const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    out[i] = binary.charCodeAt(i);
+  if (typeof b64 !== 'string' || !b64) {
+    throw new BackupPasswordError('Corrupted or incomplete .fsobackup data.');
   }
-  return out;
+  try {
+    const binary = atob(b64);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      out[i] = binary.charCodeAt(i);
+    }
+    return out;
+  } catch {
+    throw new BackupPasswordError('Corrupted .fsobackup encoding (invalid base64 payload).');
+  }
 }
 
 async function deriveAesKey(password: string, salt: Uint8Array, iterations: number): Promise<CryptoKey> {
@@ -463,7 +505,11 @@ export async function decryptBytesWithPassword(envelopeJson: string, password: s
   const cipher = base64ToBytes(env.dataB64);
   const ivBuf = iv.buffer.slice(iv.byteOffset, iv.byteOffset + iv.byteLength) as ArrayBuffer;
   const cipherBuf = cipher.buffer.slice(cipher.byteOffset, cipher.byteOffset + cipher.byteLength) as ArrayBuffer;
-  const key = await deriveAesKey(password, salt, env.iterations || 120000);
+  const rawIterations = Number(env.iterations);
+  const safeIterations = Number.isFinite(rawIterations)
+    ? Math.min(1_000_000, Math.max(100_000, Math.round(rawIterations)))
+    : 120000;
+  const key = await deriveAesKey(password, salt, safeIterations);
   try {
     const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ivBuf }, key, cipherBuf);
     return new Uint8Array(plainBuf);
@@ -483,13 +529,19 @@ export async function exportEncryptedFsoBackup(password: string): Promise<{
   const encBlob = new Blob([envelopeStr], { type: 'application/octet-stream' });
   const fileName = `FSO_Vault_Locked_${todayISO()}.fsobackup`;
   const mode = await shareOrDownloadFile(encBlob, fileName, 'Encrypted Maharashtra FSO Backup');
-  await db.profile.update('default', { lastBackupAt: Date.now() });
+  await touchLastBackupAt();
   return { mode, fileCount, shopCount };
+}
+
+function hasValidIdRecords<T extends { id?: unknown }>(list: unknown): T[] {
+  if (!Array.isArray(list)) return [];
+  return list.filter((item): item is T => Boolean(item && typeof item === 'object' && typeof item.id === 'string' && item.id.trim().length > 0));
 }
 
 export async function restoreFullMobileBackup(
   inputFile: File | Blob,
-  password?: string
+  password?: string,
+  options?: { mode?: 'merge' | 'replace' }
 ): Promise<{
   shops: number;
   files: number;
@@ -523,10 +575,36 @@ export async function restoreFullMobileBackup(
   }
 
   const rawJson = await metaEntry.async('string');
-  const payload = JSON.parse(rawJson) as BackupPayload;
+  let parsedRaw: unknown;
+  try {
+    parsedRaw = JSON.parse(rawJson);
+  } catch {
+    throw new Error('Invalid backup archive: metadata.json is not valid JSON.');
+  }
+  if (!parsedRaw || typeof parsedRaw !== 'object') {
+    throw new Error('Invalid backup archive structure.');
+  }
+  const payload = parsedRaw as Partial<BackupPayload>;
+  const profiles = hasValidIdRecords<OfficerProfile>(payload.profile);
+  const shops = hasValidIdRecords<FboShop>(payload.shops);
+  const inspections = hasValidIdRecords<InspectionRecord>(payload.inspections);
+  const samples = hasValidIdRecords<SampleRecord>(payload.samples);
+  const cases = hasValidIdRecords<LegalCaseRecord>(payload.cases);
+  const registerRecords = hasValidIdRecords<RegisterRecordEntity>(payload.registerRecords);
+  const importBatches = hasValidIdRecords<ImportBatchRecord>(payload.importBatches);
+  const recordChangeHistory = hasValidIdRecords<RecordChangeHistoryEntry>(payload.recordChangeHistory);
+  const registerColumnMappings = hasValidIdRecords<RegisterColumnMappingProfile>(
+    payload.registerColumnMappings
+  );
+  const fileManifest = hasValidIdRecords<BackupFileManifestItem>(payload.fileManifest).filter(
+    (item) => typeof item.zipPath === 'string' && typeof item.fileName === 'string'
+  );
+  const templateManifest = hasValidIdRecords<BackupTemplateManifestItem>(payload.templateManifest).filter(
+    (item) => typeof item.zipPath === 'string' && typeof item.fileName === 'string'
+  );
 
   const restoredFiles: StoredFile[] = [];
-  for (const item of payload.fileManifest || []) {
+  for (const item of fileManifest) {
     const entry = zip.file(item.zipPath);
     if (!entry) continue;
     const blobData = await entry.async('blob');
@@ -537,7 +615,7 @@ export async function restoreFullMobileBackup(
   }
 
   const restoredTemplates: CustomTemplate[] = [];
-  for (const t of payload.templateManifest || []) {
+  for (const t of templateManifest) {
     const entry = zip.file(t.zipPath);
     if (!entry) continue;
     const blobData = await entry.async('blob');
@@ -546,23 +624,165 @@ export async function restoreFullMobileBackup(
     restoredTemplates.push({ ...meta, blob: blobData });
   }
 
+  const replaceAll = options?.mode === 'replace';
+
   await db.transaction(
     'rw',
-    [db.profile, db.shops, db.inspections, db.samples, db.cases, db.files, db.templates],
+    [
+      db.profile,
+      db.shops,
+      db.inspections,
+      db.samples,
+      db.cases,
+      db.files,
+      db.templates,
+      db.registerRecords,
+      db.importBatches,
+      db.recordChangeHistory,
+      db.registerColumnMappings,
+    ],
     async () => {
-      if (payload.profile?.length) await db.profile.bulkPut(payload.profile);
-      if (payload.shops?.length) await db.shops.bulkPut(payload.shops);
-      if (payload.inspections?.length) await db.inspections.bulkPut(payload.inspections);
-      if (payload.samples?.length) await db.samples.bulkPut(payload.samples);
-      if (payload.cases?.length) await db.cases.bulkPut(payload.cases);
+      if (replaceAll) {
+        await Promise.all([
+          db.profile.clear(),
+          db.shops.clear(),
+          db.inspections.clear(),
+          db.samples.clear(),
+          db.cases.clear(),
+          db.files.clear(),
+          db.templates.clear(),
+          db.registerRecords.clear(),
+          db.importBatches.clear(),
+          db.recordChangeHistory.clear(),
+          db.registerColumnMappings.clear(),
+        ]);
+        if (profiles.length) await db.profile.bulkPut(profiles);
+        if (shops.length) await db.shops.bulkPut(shops);
+        if (inspections.length) await db.inspections.bulkPut(inspections);
+        if (samples.length) await db.samples.bulkPut(samples);
+        if (cases.length) await db.cases.bulkPut(cases);
+        if (restoredFiles.length) await db.files.bulkPut(restoredFiles);
+        if (restoredTemplates.length) await db.templates.bulkPut(restoredTemplates);
+        if (registerRecords.length) await db.registerRecords.bulkPut(registerRecords);
+        if (importBatches.length) await db.importBatches.bulkPut(importBatches);
+        if (recordChangeHistory.length) await db.recordChangeHistory.bulkPut(recordChangeHistory);
+        if (registerColumnMappings.length) await db.registerColumnMappings.bulkPut(registerColumnMappings);
+        return;
+      }
+
+      // Smart Business-Key Merge Mode (prevents duplicates & stale overwrites across Phone <-> Laptop sync)
+      const [localShops, localInspections, localRegs] = await Promise.all([
+        db.shops.toArray(),
+        db.inspections.toArray(),
+        db.registerRecords.toArray(),
+      ]);
+
+      const localShopMap = new Map(localShops.map((s) => [s.id, s]));
+      const localShopByLic = new Map<string, FboShop>();
+      for (const s of localShops) {
+        const lic = s.fssaiNo.replace(/\D/g, '');
+        if (lic.length >= 12) localShopByLic.set(lic, s);
+      }
+
+      const incomingShopIdMap = new Map<string, string>();
+      const shopsToPut: FboShop[] = [];
+      for (const s of shops) {
+        const cleanLic = (s.fssaiNo || '').replace(/\D/g, '');
+        const existing = localShopMap.get(s.id) || (cleanLic.length >= 12 ? localShopByLic.get(cleanLic) : undefined);
+        if (!existing) {
+          incomingShopIdMap.set(s.id, s.id);
+          shopsToPut.push(s);
+        } else {
+          incomingShopIdMap.set(s.id, existing.id);
+          if (s.updatedAt > existing.updatedAt) {
+            shopsToPut.push({ ...s, id: existing.id });
+          }
+        }
+      }
+
+      const localRegByKey = new Map(
+        localRegs.map((r) => [`${r.registerType}::${r.businessKey}`, r])
+      );
+      const localInsById = new Map(localInspections.map((i) => [i.id, i]));
+      const localInsByBKey = new Map<string, InspectionRecord>();
+      for (const i of localInspections) {
+        if (i.businessKey) {
+          localInsByBKey.set(`${i.registerType || 'improvement_register'}::${i.businessKey}`, i);
+        }
+      }
+
+      const incomingInsIdRemap = new Map<string, string>();
+      const insToPut: InspectionRecord[] = [];
+      for (const ins of inspections) {
+        const remappedShopId = incomingShopIdMap.get(ins.shopId) || ins.shopId;
+        const bKey = ins.businessKey
+          ? `${ins.registerType || 'improvement_register'}::${ins.businessKey}`
+          : '';
+        const existing =
+          localInsById.get(ins.id) || (bKey ? localInsByBKey.get(bKey) : undefined);
+        if (!existing) {
+          incomingInsIdRemap.set(ins.id, ins.id);
+          insToPut.push({ ...ins, shopId: remappedShopId });
+        } else {
+          incomingInsIdRemap.set(ins.id, existing.id);
+          const inVer = ins.version || 1;
+          const exVer = existing.version || 1;
+          if (inVer > exVer || (inVer === exVer && ins.updatedAt > existing.updatedAt)) {
+            insToPut.push({ ...ins, id: existing.id, shopId: remappedShopId });
+          }
+        }
+      }
+
+      const regsToPut: RegisterRecordEntity[] = [];
+      for (const rec of registerRecords) {
+        const compositeKey = `${rec.registerType}::${rec.businessKey}`;
+        const existing = localRegByKey.get(compositeKey);
+        const mappedEntityId = incomingInsIdRemap.get(rec.entityId) || existing?.entityId || rec.entityId;
+        const mappedShopId = rec.shopId
+          ? incomingShopIdMap.get(rec.shopId) || existing?.shopId || rec.shopId
+          : existing?.shopId;
+        if (!existing) {
+          regsToPut.push({ ...rec, entityId: mappedEntityId, shopId: mappedShopId });
+        } else if (
+          rec.version > existing.version ||
+          (rec.version === existing.version && rec.updatedAt > existing.updatedAt)
+        ) {
+          regsToPut.push({
+            ...rec,
+            id: existing.id,
+            entityId: mappedEntityId,
+            shopId: mappedShopId,
+          });
+        }
+      }
+
+      if (profiles.length) await db.profile.bulkPut(profiles);
+      if (shopsToPut.length) await db.shops.bulkPut(shopsToPut);
+      if (insToPut.length) await db.inspections.bulkPut(insToPut);
+      if (samples.length) await db.samples.bulkPut(samples);
+      if (cases.length) await db.cases.bulkPut(cases);
       if (restoredFiles.length) await db.files.bulkPut(restoredFiles);
       if (restoredTemplates.length) await db.templates.bulkPut(restoredTemplates);
+      if (regsToPut.length) await db.registerRecords.bulkPut(regsToPut);
+      if (importBatches.length) await db.importBatches.bulkPut(importBatches);
+      if (recordChangeHistory.length) await db.recordChangeHistory.bulkPut(recordChangeHistory);
+      if (registerColumnMappings.length) {
+        const localMappings = await db.registerColumnMappings.toArray();
+        const existingSigMap = new Map(
+          localMappings.map((m) => [`${m.registerType}::${m.headerSignature}`, m])
+        );
+        const mappingsToPut = registerColumnMappings.map((m) => {
+          const hit = existingSigMap.get(`${m.registerType}::${m.headerSignature}`);
+          return hit && hit.updatedAt >= m.updatedAt ? hit : hit ? { ...m, id: hit.id } : m;
+        });
+        await db.registerColumnMappings.bulkPut(mappingsToPut);
+      }
     }
   );
 
   return {
-    shops: payload.shops?.length || 0,
+    shops: shops.length,
     files: restoredFiles.length,
-    inspections: payload.inspections?.length || 0,
+    inspections: inspections.length,
   };
 }

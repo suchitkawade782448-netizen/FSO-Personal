@@ -5,6 +5,9 @@ const nextConfig: NextConfig = {
     unoptimized: true,
   },
   serverExternalPackages: ["web-push"],
+  experimental: {
+    optimizePackageImports: ["lucide-react", "chart.js"],
+  },
   turbopack: {
     rules: {
       "*.css": {

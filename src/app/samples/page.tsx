@@ -5,9 +5,11 @@ import { useRouter } from 'next/navigation';
 import { Briefcase, FlaskConical, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useFsoData } from '@/context/FsoDataContext';
 import { useWorkspaceSection } from '@/context/WorkspaceContext';
+import { useAutoResetConfirm } from '@/hooks/useAutoResetConfirm';
 import { addDaysISO, db, daysDiffFromToday, formatDisplayDate, todayISO, uid } from '@/lib/db';
 import { createCaseFromFailedSample } from '@/lib/caseActions';
 import { changeSampleStatus } from '@/lib/fileActions';
+import { clampNonNegativeNumber, isValidIsoDate, nextUniqueSampleCode } from '@/lib/validation';
 import type { SampleRecord, SampleStatus, SampleType } from '@/lib/types';
 import ModalPortal from '@/components/ui/ModalPortal';
 import ThemeSelect from '@/components/ui/ThemeSelect';
@@ -17,7 +19,10 @@ export default function SamplesPage() {
   const { draft: sampleDraft, update: updateSampleDraft } = useWorkspaceSection('samples');
   const { shops, samples, cases } = useFsoData();
 
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const { armedId: confirmDeleteId, arm: armDelete, reset: resetDelete } = useAutoResetConfirm();
+  const [visibleLimit, setVisibleLimit] = useState(50);
+  const [sampleError, setSampleError] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [expandedDatesIds, setExpandedDatesIds] = useState<Record<string, boolean>>({});
   const toggleSampleDates = (id: string) =>
     setExpandedDatesIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -73,6 +78,7 @@ export default function SamplesPage() {
   );
 
   function openNewSampleModal() {
+    setSampleError(null);
     setEditingSampleId(null);
     setShopId(shops[0]?.id || '');
     setSampleType('statutory');
@@ -85,6 +91,7 @@ export default function SamplesPage() {
   }
 
   function openEditSampleModal(smp: SampleRecord) {
+    setSampleError(null);
     setEditingSampleId(smp.id);
     setShopId(smp.shopId);
     setSampleType(smp.sampleType);
@@ -98,55 +105,91 @@ export default function SamplesPage() {
 
   async function handleSaveSample(e: React.FormEvent) {
     e.preventDefault();
-    if (!shopId || !foodItem.trim()) return;
-    const now = Date.now();
-    if (editingSampleId) {
-      await db.samples.update(editingSampleId, {
-        shopId,
-        sampleCode: sampleCode.trim() || `SMP-${new Date().getFullYear()}-${String(samples.length).padStart(3, '0')}`,
-        sampleType,
-        foodItem: foodItem.trim(),
-        quantityText: quantityText.trim(),
-        retailCostRs: Number(retailCostRs) || 0,
-        sampleDate,
-        dispatchDueDate: addDaysISO(sampleDate, 1),
-        labReportDueDate: addDaysISO(sampleDate, 14),
-        sec77LimitDate: addDaysISO(sampleDate, 365),
-        updatedAt: now,
-      });
-    } else {
-      await db.samples.put({
-        id: uid('smp'),
-        shopId,
-        sampleCode: sampleCode.trim() || `SMP-${new Date().getFullYear()}-${String(samples.length + 1).padStart(3, '0')}`,
-        sampleType,
-        foodItem: foodItem.trim(),
-        quantityText: quantityText.trim(),
-        retailCostRs: Number(retailCostRs) || 0,
-        sampleDate,
-        dispatchDueDate: addDaysISO(sampleDate, 1),
-        labReportDueDate: addDaysISO(sampleDate, 14),
-        sec77LimitDate: addDaysISO(sampleDate, 365),
-        status: 'lifted',
-        createdAt: now,
-        updatedAt: now,
-      });
+    setSampleError(null);
+    if (!shopId) {
+      setSampleError('Select a Shop / FBO first.');
+      return;
     }
-    setModalOpen(false);
-    setEditingSampleId(null);
-    setFoodItem('');
-    setSampleCode('');
-    setQuantityText('');
-    setRetailCostRs('');
+    if (!foodItem.trim()) {
+      setSampleError('Enter the Food Item name.');
+      return;
+    }
+    if (!isValidIsoDate(sampleDate)) {
+      setSampleError('Enter a valid Sample Lifted Date.');
+      return;
+    }
+    const cleanCost = clampNonNegativeNumber(retailCostRs);
+    const autoCode = nextUniqueSampleCode(
+      samples.map((s) => s.sampleCode),
+      `SMP-${new Date().getFullYear()}`
+    );
+    const finalCode = sampleCode.trim() || autoCode;
+    const now = Date.now();
+    try {
+      if (editingSampleId) {
+        await db.samples.update(editingSampleId, {
+          shopId,
+          sampleCode: finalCode,
+          sampleType,
+          foodItem: foodItem.trim(),
+          quantityText: quantityText.trim(),
+          retailCostRs: cleanCost,
+          sampleDate,
+          dispatchDueDate: addDaysISO(sampleDate, 1),
+          labReportDueDate: addDaysISO(sampleDate, 14),
+          sec77LimitDate: addDaysISO(sampleDate, 365),
+          updatedAt: now,
+        });
+      } else {
+        await db.samples.put({
+          id: uid('smp'),
+          shopId,
+          sampleCode: finalCode,
+          sampleType,
+          foodItem: foodItem.trim(),
+          quantityText: quantityText.trim(),
+          retailCostRs: cleanCost,
+          sampleDate,
+          dispatchDueDate: addDaysISO(sampleDate, 1),
+          labReportDueDate: addDaysISO(sampleDate, 14),
+          sec77LimitDate: addDaysISO(sampleDate, 365),
+          status: 'lifted',
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      setModalOpen(false);
+      setEditingSampleId(null);
+      setFoodItem('');
+      setSampleCode('');
+      setQuantityText('');
+      setRetailCostRs('');
+    } catch (err) {
+      setSampleError(err instanceof Error ? err.message : 'Failed to save sample.');
+    }
   }
 
   async function handleDeleteSample(id: string) {
     if (confirmDeleteId !== id) {
-      setConfirmDeleteId(id);
+      armDelete(id);
       return;
     }
-    await db.samples.delete(id);
-    setConfirmDeleteId(null);
+    let unlinkedCasesCount = 0;
+    await db.transaction('rw', [db.samples, db.cases], async () => {
+      const linkedCases = await db.cases.where('sampleId').equals(id).toArray();
+      unlinkedCasesCount = linkedCases.length;
+      if (linkedCases.length > 0) {
+        await db.cases
+          .where('sampleId')
+          .equals(id)
+          .modify({ sampleId: undefined, updatedAt: Date.now() });
+      }
+      await db.samples.delete(id);
+    });
+    resetDelete();
+    if (unlinkedCasesCount > 0) {
+      setStatusNotice(`Deleted sample and unlinked it cleanly from ${unlinkedCasesCount} Court / AO case(s).`);
+    }
   }
 
   async function updateSampleStatus(id: string, status: SampleStatus) {
@@ -155,7 +198,7 @@ export default function SamplesPage() {
 
   return (
     <div className="space-y-3 lg:space-y-0 lg:h-full lg:flex lg:flex-col lg:gap-3 lg:min-h-0">
-      <section className="sticky top-[49px] z-20 lg:static bg-surface/95 backdrop-blur-md shrink-0 fso-card rounded-2xl p-3 sm:p-4 flex items-center justify-between gap-2.5">
+      <section className="sticky top-[49px] z-20 md:static bg-surface shrink-0 fso-card rounded-2xl p-3 sm:p-4 flex items-center justify-between gap-2.5">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <div className="p-1.5 rounded-xl bg-emerald-500/10 text-emerald-600 ring-1 ring-emerald-500/20 shrink-0">
@@ -177,12 +220,21 @@ export default function SamplesPage() {
           type="button"
           disabled={shops.length === 0}
           onClick={openNewSampleModal}
-          className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:-translate-y-0.5 transition-all disabled:opacity-40 cursor-pointer shrink-0"
+          className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:-translate-y-0.5 transition-transform disabled:opacity-40 cursor-pointer shrink-0"
         >
           <Plus className="w-4 h-4" />
           Log Sample
         </button>
       </section>
+
+      {statusNotice && (
+        <div role="status" className="shrink-0 p-2.5 rounded-xl bg-info-bg border border-info-border text-xs text-info-ink flex items-center justify-between gap-2">
+          <span>{statusNotice}</span>
+          <button type="button" onClick={() => setStatusNotice(null)} className="text-[11px] font-semibold underline cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pane-scroll pr-1 p-0.5">
         {samples.length === 0 ? (
@@ -190,8 +242,9 @@ export default function SamplesPage() {
             No samples logged yet. Add a shop first, then log Statutory / Enforcement (4-part) or Surveillance samples here.
           </div>
         ) : (
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 fso-stagger">
-          {samples.map((smp) => {
+          <div className="space-y-3">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+          {samples.slice(0, visibleLimit).map((smp) => {
             const shop = shopMap.get(smp.shopId);
             const sec77Days = daysDiffFromToday(smp.sec77LimitDate);
             const isFailed = smp.status === 'substandard' || smp.status === 'misbranded' || smp.status === 'unsafe';
@@ -327,6 +380,18 @@ export default function SamplesPage() {
             );
           })}
           </div>
+          {samples.length > visibleLimit && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((prev) => prev + 50)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold border border-line bg-surface text-ink hover:border-brand cursor-pointer"
+              >
+                Show More ({Math.min(50, samples.length - visibleLimit)} of {samples.length - visibleLimit} remaining)
+              </button>
+            </div>
+          )}
+          </div>
         )}
       </div>
 
@@ -370,8 +435,8 @@ export default function SamplesPage() {
                 />
               </div>
               <label className="space-y-1">
-                <span className="font-semibold text-ink-secondary">Date Lifted</span>
-                <input type="date" value={sampleDate} onChange={(e) => setSampleDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink" />
+                <span className="font-semibold text-ink-secondary">Date Lifted *</span>
+                <input required type="date" value={sampleDate} onChange={(e) => setSampleDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink" />
               </label>
               <label className="space-y-1">
                 <span className="font-semibold text-ink-secondary">Food Item *</span>
@@ -390,6 +455,11 @@ export default function SamplesPage() {
                 <input type="number" min={0} value={retailCostRs} onChange={(e) => setRetailCostRs(e.target.value)} placeholder="e.g., 320" className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink" />
               </label>
             </div>
+            {sampleError && (
+              <div role="alert" className="p-2.5 rounded-xl bg-danger-bg border border-danger-border text-xs text-danger-ink">
+                {sampleError}
+              </div>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setModalOpen(false)} className="px-3.5 py-2 rounded-lg text-xs border border-line text-ink-secondary cursor-pointer">Cancel</button>
               <button type="submit" className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover cursor-pointer">Save Sample</button>

@@ -1,10 +1,14 @@
 import { NextResponse } from 'next/server';
 
+import { DOC_TYPE_DEFINITIONS } from '@/lib/docPreviewModel';
+
 interface ChatRequestBody {
   maskedPrompt: string;
   docType?: string;
   language?: 'en' | 'mr' | 'bilingual';
 }
+
+const VALID_DOC_TYPES = new Set<string>(DOC_TYPE_DEFINITIONS.map((d) => d.id));
 
 export async function POST(req: Request) {
   try {
@@ -13,6 +17,13 @@ export async function POST(req: Request) {
     if (!maskedPrompt) {
       return NextResponse.json({ error: 'Prompt is required.' }, { status: 400 });
     }
+    if (maskedPrompt.length > 12000) {
+      return NextResponse.json(
+        { error: 'Notes are too long for a single draft (max 12,000 characters).' },
+        { status: 400 }
+      );
+    }
+    const safeDocType = body.docType && VALID_DOC_TYPES.has(body.docType) ? body.docType : 'non_compliance';
 
     const systemInstruction = [
       'You are an assistant helping a Maharashtra FDA Food Safety Officer draft formal legal text under the FSS Act, 2006 and FSS Rules, 2011.',
@@ -22,7 +33,7 @@ export async function POST(req: Request) {
         : body.language === 'bilingual'
         ? 'Provide concise official English followed by Marathi (Devanagari) wording.'
         : 'Write in crisp, formal official English suitable for Maharashtra FDA notices and reports.',
-      `Target document type: ${body.docType || 'non_compliance'}.`,
+      `Target document type: ${safeDocType}.`,
     ].join(' ');
 
     const geminiKey = process.env.GEMINI_API_KEY;

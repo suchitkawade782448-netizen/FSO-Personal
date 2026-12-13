@@ -31,7 +31,7 @@ import {
   tagInspectionsToOfficer,
   untagInspections,
 } from '@/lib/registerSync';
-import type { InspectionRecord, StoredFile } from '@/lib/types';
+import type { InspectionRecord, StoredFileMeta } from '@/lib/types';
 
 const FilePreviewModal = dynamic(() => import('@/components/field/FilePreviewModal'), {
   ssr: false,
@@ -58,7 +58,7 @@ export default function HomePage() {
   const setGlobalQuery = (val: string) => update({ globalQuery: val });
   const setRightTab = (val: 'alerts' | 'deadlines') => update({ rightTab: val });
 
-  const [previewFile, setPreviewFile] = useState<StoredFile | null>(null);
+  const [previewFile, setPreviewFile] = useState<StoredFileMeta | null>(null);
   const [captureMode, setCaptureMode] = useState<'upload' | 'manual'>('upload');
   const [mobileSection, setMobileSection] = useState<'capture' | 'alerts' | 'deadlines'>('capture');
   const [demoBusy, setDemoBusy] = useState(false);
@@ -369,7 +369,7 @@ export default function HomePage() {
   return (
     <div className="space-y-3 lg:h-full lg:flex lg:flex-col lg:gap-3 lg:space-y-0 lg:min-h-0">
       {/* Top Sticky Control Cluster on Mobile: 4-KPI Cards + Search + Mobile View Switcher */}
-      <div className="sticky top-[49px] z-20 lg:static shrink-0 bg-canvas/95 backdrop-blur-md -mx-3 px-3 pt-0.5 pb-1.5 border-b border-line-subtle/50 lg:bg-transparent lg:backdrop-blur-none lg:mx-0 lg:px-0 lg:pt-0 lg:pb-0 lg:border-b-0 space-y-1.5 sm:space-y-2.5">
+      <div className="sticky top-[49px] z-20 md:static shrink-0 bg-canvas -mx-3 px-3 pt-0.5 pb-1.5 border-b border-line-subtle/50 md:bg-transparent md:mx-0 md:px-0 md:pt-0 md:pb-0 md:border-b-0 space-y-1.5 sm:space-y-2.5">
         <section className="fso-stagger grid grid-cols-2 lg:grid-cols-4 gap-1.5 sm:gap-2.5">
           <Link
             href="/fbos"

@@ -1,7 +1,5 @@
 import { db, daysDiffFromToday, formatDisplayDate, todayISO } from './db';
-import type { DocTemplateType } from './docxEngine';
-import { exportSystematicFolderZip } from './backupEngine';
-import { exportMonthlyMisWorkbook } from './excelEngine';
+import type { DocTemplateType } from './docPreviewModel';
 import { markNoticeAnswersReceived } from './fileActions';
 import { getDriveStateSnapshot, syncVaultToGoogleDrive } from './googleDriveSync';
 import { normalizeSearchText } from './marathiTools';
@@ -635,6 +633,7 @@ export async function executeAgentAction(action: AgentToolAction): Promise<{
   }
 
   if (action.kind === 'download_structured_zip') {
+    const { exportSystematicFolderZip } = await import('./backupEngine');
     const res = await exportSystematicFolderZip();
     return {
       ok: true,
@@ -643,6 +642,7 @@ export async function executeAgentAction(action: AgentToolAction): Promise<{
   }
 
   if (action.kind === 'export_mis_excel') {
+    const { exportMonthlyMisWorkbook } = await import('./excelEngine');
     await exportMonthlyMisWorkbook(action.monthPrefix);
     return { ok: true, message: `Exported Monthly MIS Excel (${action.monthPrefix}).` };
   }

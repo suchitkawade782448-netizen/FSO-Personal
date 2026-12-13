@@ -8,8 +8,9 @@ import { useFsoData } from '@/context/FsoDataContext';
 import { db, formatBytes, todayISO, uid } from '@/lib/db';
 import { prepareDroppedFiles, saveStagedFileToVault, type StagedDropItem } from '@/lib/fileActions';
 import { isExtractedPdfTextGarbled } from '@/lib/fileExtractor';
-import { parseImprovementRegisterFile, type ParsedImprovementRegisterResult } from '@/lib/registerParser';
+import { detectWorkbookRegisterType } from '@/lib/importEngine/excelParser';
 import { runScanOcrOnFile } from '@/lib/scanOcr';
+import { sanitizeFssaiInput, validateFssaiOptional } from '@/lib/validation';
 import { DOC_CATEGORY_OPTIONS, type DocCategory, type FboShop } from '@/lib/types';
 
 const RegisterImportModal = dynamic(() => import('@/components/field/RegisterImportModal'), {
@@ -43,7 +44,7 @@ export default function FileDropzone({
   const [ocrRunningId, setOcrRunningId] = useState<string | null>(null);
   const [expandedEditIds, setExpandedEditIds] = useState<Record<string, boolean>>({});
   const [pendingRegisterImport, setPendingRegisterImport] = useState<{
-    parsed: ParsedImprovementRegisterResult;
+    file: File;
     fileName: string;
   } | null>(null);
   const { profile } = useFsoData();
@@ -62,9 +63,10 @@ export default function FileDropzone({
       for (const f of arr) {
         if (f.name.toLowerCase().endsWith('.xlsx')) {
           try {
-            const parsedReg = await parseImprovementRegisterFile(f);
-            if (parsedReg && parsedReg.rows.length > 0) {
-              setPendingRegisterImport({ parsed: parsedReg, fileName: f.name });
+            const buf = await f.arrayBuffer();
+            const detected = await detectWorkbookRegisterType(f.name, buf);
+            if (detected?.isRegisterMatch) {
+              setPendingRegisterImport({ file: f, fileName: f.name });
               continue;
             }
           } catch {
@@ -77,6 +79,8 @@ export default function FileDropzone({
         const items = await prepareDroppedFiles(nonRegisterFiles, shops, presetShopId);
         setStaged((prev) => [...prev, ...items]);
       }
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Could not read selected file(s).');
     } finally {
       setProcessing(false);
     }
@@ -128,31 +132,52 @@ export default function FileDropzone({
 
   async function handleQuickCreateShop(tempId: string) {
     const cleanName = quickShopName.trim();
-    if (!cleanName) return;
+    if (!cleanName) {
+      setStatusMessage('Enter a Shop Name before creating a quick folder.');
+      return;
+    }
+    const fssaiErr = validateFssaiOptional(quickShopLic);
+    if (fssaiErr) {
+      setStatusMessage(fssaiErr);
+      return;
+    }
     const now = Date.now();
-    const newShop: FboShop = {
-      id: uid('shop'),
-      shopName: cleanName,
-      ownerName: '',
-      fssaiNo: quickShopLic.replace(/\s+/g, ''),
-      phone: '',
-      address: '',
-      wardArea: '',
-      category: 'General',
-      noticeStatus: 'none',
-      lastInspectedDate: todayISO(),
-      createdAt: now,
-      updatedAt: now,
-    };
-    await db.shops.put(newShop);
-    updateStagedItem(tempId, { selectedShopId: newShop.id });
-    setQuickShopTargetId(null);
-    setQuickShopName('');
-    setQuickShopLic('');
+    try {
+      const newShop: FboShop = {
+        id: uid('shop'),
+        shopName: cleanName,
+        ownerName: '',
+        fssaiNo: sanitizeFssaiInput(quickShopLic),
+        phone: '',
+        address: '',
+        wardArea: '',
+        category: 'General',
+        noticeStatus: 'none',
+        lastInspectedDate: todayISO(),
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.shops.put(newShop);
+      updateStagedItem(tempId, { selectedShopId: newShop.id });
+      setQuickShopTargetId(null);
+      setQuickShopName('');
+      setQuickShopLic('');
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to create Shop Folder.');
+    }
   }
 
   async function handleSaveAll() {
     if (staged.length === 0) return;
+    for (const item of staged) {
+      if (!item.selectedShopId && item.pendingNewShopFssai) {
+        const fssaiErr = validateFssaiOptional(item.pendingNewShopFssai);
+        if (fssaiErr) {
+          setStatusMessage(`${item.originalFile.name}: ${fssaiErr}`);
+          return;
+        }
+      }
+    }
     setSavingAll(true);
     try {
       let answersTriggered = 0;
@@ -178,6 +203,8 @@ export default function FileDropzone({
       else if (noticesTriggered > 0) notes.push(`tracked ${noticesTriggered} Sec 32 Notice deadline(s)`);
       setStatusMessage(`${notes.join(' · ')} cleanly!`);
       onSaved?.(savedCount);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to save file(s) to Vault.');
     } finally {
       setSavingAll(false);
     }
@@ -336,7 +363,11 @@ export default function FileDropzone({
       </div>
 
       {statusMessage && (
-        <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-success-bg border border-success-border text-xs text-success-ink">
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-between gap-2 p-3 rounded-xl bg-success-bg border border-success-border text-xs text-success-ink"
+        >
           <span className="inline-flex items-center gap-1.5 font-medium">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             {statusMessage}
@@ -544,8 +575,10 @@ export default function FileDropzone({
                       />
                       <input
                         type="text"
+                        inputMode="numeric"
+                        maxLength={14}
                         value={item.pendingNewShopFssai || ''}
-                        onChange={(e) => updateStagedItem(item.tempId, { pendingNewShopFssai: e.target.value })}
+                        onChange={(e) => updateStagedItem(item.tempId, { pendingNewShopFssai: sanitizeFssaiInput(e.target.value) })}
                         placeholder="14-digit FSSAI No. (optional)"
                         className="px-2.5 py-1.5 rounded-lg border border-line bg-surface text-ink text-xs"
                       />
@@ -564,8 +597,10 @@ export default function FileDropzone({
                     />
                     <input
                       type="text"
+                      inputMode="numeric"
+                      maxLength={14}
                       value={quickShopLic}
-                      onChange={(e) => setQuickShopLic(e.target.value)}
+                      onChange={(e) => setQuickShopLic(sanitizeFssaiInput(e.target.value))}
                       placeholder="14-digit FSSAI No. (optional)"
                       className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-line bg-surface-muted text-ink"
                     />
@@ -606,7 +641,7 @@ export default function FileDropzone({
 
       {pendingRegisterImport && (
         <RegisterImportModal
-          parsed={pendingRegisterImport.parsed}
+          file={pendingRegisterImport.file}
           fileName={pendingRegisterImport.fileName}
           initialOfficerName={profile?.registerFsoName || profile?.name}
           onClose={() => setPendingRegisterImport(null)}
@@ -614,8 +649,8 @@ export default function FileDropzone({
             setPendingRegisterImport(null);
             setStatusMessage(
               summary.selectedOfficer
-                ? `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops, ${summary.createdInspections + summary.updatedInspections} register records synced as "${summary.selectedOfficer}"). Shop Folders now filters automatically to "${summary.selectedOfficer}"!`
-                : `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops). Blank-FSO firms are flagged at the top of Shop Folders to assign anytime.`
+                ? `Smart Sync complete (${summary.totalRows} rows): +${summary.createdInspections} inserted, ${summary.updatedInspections} updated under "${summary.selectedOfficer}". Shop Folders now filters automatically to "${summary.selectedOfficer}"!`
+                : `Smart Sync complete (${summary.totalRows} rows): +${summary.createdInspections} inserted, ${summary.updatedInspections} updated. Blank-FSO firms remain flagged at the top of Shop Folders to assign anytime.`
             );
             onSaved?.(summary.totalRows);
           }}

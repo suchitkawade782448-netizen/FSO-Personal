@@ -15,9 +15,9 @@ import {
 import AssigneeSelect from '@/components/field/AssigneeSelect';
 import FileDropzone from '@/components/field/FileDropzone';
 import { SHOP_STATUS_BADGE } from '@/components/fbos/ShopListItem';
-import { formatBytes, formatDisplayDate } from '@/lib/db';
+import { formatBytes, formatDisplayDate, getFileBlob } from '@/lib/db';
 import { getEffectiveShopOfficer, isBlankOfficerName, tagShopToOfficer, untagShopFromOfficer } from '@/lib/registerSync';
-import { DOC_CATEGORY_OPTIONS, type FboShop, type InspectionRecord, type StoredFile } from '@/lib/types';
+import { DOC_CATEGORY_OPTIONS, type FboShop, type InspectionRecord, type StoredFileMeta } from '@/lib/types';
 
 const DOC_CATEGORY_LABEL_MAP = new Map(
   DOC_CATEGORY_OPTIONS.map((opt) => [opt.id, opt.label.split('(')[0].trim()])
@@ -26,7 +26,7 @@ const DOC_CATEGORY_LABEL_MAP = new Map(
 const DOC_GROUP_BUCKETS: {
   id: 'fso' | 'fbo' | 'media';
   title: string;
-  categories: Set<StoredFile['docCategory']>;
+  categories: Set<StoredFileMeta['docCategory']>;
 }[] = [
   {
     id: 'fso',
@@ -59,7 +59,7 @@ const DOC_GROUP_BUCKETS: {
   },
 ];
 
-function FileCardIcon({ file }: { file: StoredFile }) {
+function FileCardIcon({ file }: { file: StoredFileMeta }) {
   const isImage = file.mimeType.startsWith('image/');
   const isSheet = file.fileExt === 'xlsx' || file.fileExt === 'csv';
   const [thumbUrl, setThumbUrl] = useState<string>('');
@@ -67,15 +67,21 @@ function FileCardIcon({ file }: { file: StoredFile }) {
   useEffect(() => {
     if (!isImage) return;
     let cancelled = false;
-    const url = URL.createObjectURL(file.blob);
-    queueMicrotask(() => {
-      if (!cancelled) setThumbUrl(url);
-    });
+    let activeUrl = '';
+
+    const loadThumb = async () => {
+      const blob = file.blob || (await getFileBlob(file.id));
+      if (!blob || cancelled) return;
+      activeUrl = URL.createObjectURL(blob);
+      setThumbUrl(activeUrl);
+    };
+
+    loadThumb().catch(() => {});
     return () => {
       cancelled = true;
-      URL.revokeObjectURL(url);
+      if (activeUrl) URL.revokeObjectURL(activeUrl);
     };
-  }, [file, isImage]);
+  }, [file.id, file.blob, isImage]);
 
   if (isImage && thumbUrl) {
     return (
@@ -102,7 +108,7 @@ interface ShopDetailPanelProps {
   shops: FboShop[];
   filteredCount: number;
   selectedShop: FboShop | null;
-  selectedFiles: StoredFile[];
+  selectedFiles: StoredFileMeta[];
   selectedInspections: InspectionRecord[];
   mobileDetailOpen: boolean;
   uploadPanelOpen: boolean;
@@ -123,7 +129,7 @@ interface ShopDetailPanelProps {
   onDeleteVisit: (visitId: string) => void;
   onLogAnswersReceived: (ins: InspectionRecord) => void;
   onExportZip: () => void;
-  onPreviewFile: (file: StoredFile) => void;
+  onPreviewFile: (file: StoredFileMeta) => void;
 }
 
 export default function ShopDetailPanel({

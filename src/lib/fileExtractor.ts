@@ -1,4 +1,3 @@
-import mammoth from 'mammoth';
 import { looksLikeLegacyMarathiAscii } from './marathiTools';
 import { parseFirmAndAddressBlock, streamParseXlsxWorkbook } from './registerParser';
 import type { DocCategory, ExtractedMeta, FboShop } from './types';
@@ -249,6 +248,7 @@ export async function extractTextFromFile(file: File): Promise<{
     }
     if (fileExt === 'docx') {
       const buf = await file.arrayBuffer();
+      const mammoth = (await import('mammoth')).default;
       const res = await mammoth.extractRawText({ arrayBuffer: buf });
       return { extractedText: (res.value || '').trim(), fileExt };
     }

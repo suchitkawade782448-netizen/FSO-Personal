@@ -9,6 +9,7 @@ import ShopListItem from '@/components/fbos/ShopListItem';
 import ThemeSelect from '@/components/ui/ThemeSelect';
 import { useFsoData } from '@/context/FsoDataContext';
 import { useWorkspaceSection, type FbosFilterTab } from '@/context/WorkspaceContext';
+import { useAutoResetConfirm } from '@/hooks/useAutoResetConfirm';
 import { exportShopCaseZip } from '@/lib/caseExporter';
 import { db, uid } from '@/lib/db';
 import {
@@ -17,16 +18,18 @@ import {
   mergeDuplicateShops,
 } from '@/lib/fileActions';
 import { parseShopsFromSpreadsheet } from '@/lib/fileExtractor';
+import { detectWorkbookRegisterType } from '@/lib/importEngine/excelParser';
 import { normalizeSearchText } from '@/lib/marathiTools';
-import { parseImprovementRegisterFile, type ParsedImprovementRegisterResult } from '@/lib/registerParser';
 import {
   getEffectiveShopOfficer,
   isBlankOfficerName,
   isShopForOfficer,
   normalizeOfficerKey,
+  recomputeShopStatusFromInspections,
   tagShopToOfficer,
 } from '@/lib/registerSync';
-import { DOC_CATEGORY_OPTIONS, type FboShop, type InspectionRecord, type StoredFile } from '@/lib/types';
+import { sanitizeFssaiInput, sanitizePhoneInput, validateFssaiOptional, validatePhoneOptional } from '@/lib/validation';
+import { DOC_CATEGORY_OPTIONS, type FboShop, type InspectionRecord, type StoredFileMeta } from '@/lib/types';
 
 const ShopFormModal = dynamic(() => import('@/components/fbos/ShopFormModal'), { ssr: false });
 const FilePreviewModal = dynamic(() => import('@/components/field/FilePreviewModal'), { ssr: false });
@@ -141,20 +144,21 @@ function FbosCabinetInner() {
   );
 
   const [visibleLimit, setVisibleLimit] = useState(50);
-  const [confirmDeleteShopId, setConfirmDeleteShopId] = useState<string | null>(null);
+  const { armedId: confirmDeleteShopId, arm: armDeleteShop, reset: resetDeleteShop } = useAutoResetConfirm();
   const [visitModalOpen, setVisitModalOpen] = useState(false);
   const [editingVisit, setEditingVisit] = useState<InspectionRecord | null>(null);
-  const [confirmDeleteVisitId, setConfirmDeleteVisitId] = useState<string | null>(null);
-  const [previewFile, setPreviewFile] = useState<StoredFile | null>(null);
+  const { armedId: confirmDeleteVisitId, arm: armDeleteVisit, reset: resetDeleteVisit } = useAutoResetConfirm();
+  const [previewFile, setPreviewFile] = useState<StoredFileMeta | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [exportingZip, setExportingZip] = useState(false);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(() => Boolean(initialShopId));
   const [uploadPanelOpen, setUploadPanelOpen] = useState(false);
   const [pendingRegisterImport, setPendingRegisterImport] = useState<{
-    parsed: ParsedImprovementRegisterResult;
+    file: File;
     fileName: string;
   } | null>(null);
   const [shopAssigneeDraft, setShopAssigneeDraft] = useState('');
+  const [shopFormError, setShopFormError] = useState<string | null>(null);
 
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -298,6 +302,7 @@ function FbosCabinetInner() {
   const duplicateClusters = useMemo(() => findDuplicateShopClusters(shops), [shops]);
 
   function openAddShopModal() {
+    setShopFormError(null);
     setEditingShopId(null);
     setShopAssigneeDraft(myOfficerName || '');
     setNewShop({
@@ -314,6 +319,7 @@ function FbosCabinetInner() {
 
   const openEditShopModal = useCallback(
     (shop: FboShop) => {
+      setShopFormError(null);
       setEditingShopId(shop.id);
       setShopAssigneeDraft(getEffectiveShopOfficer(shop));
       setNewShop({
@@ -332,87 +338,107 @@ function FbosCabinetInner() {
 
   async function handleAddOrUpdateShop(e: React.FormEvent) {
     e.preventDefault();
-    if (!newShop.shopName.trim()) return;
-    const now = Date.now();
-    const cleanAssignee = isBlankOfficerName(shopAssigneeDraft) ? '' : shopAssigneeDraft.trim();
-    if (editingShopId) {
-      const prevShop = shops.find((s) => s.id === editingShopId);
-      const prevOrig =
-        prevShop?.assignedFsoName && !isBlankOfficerName(prevShop.assignedFsoName)
-          ? prevShop.assignedFsoName.trim()
-          : '';
-      const nextAssigned = cleanAssignee ? prevOrig || cleanAssignee : undefined;
-      const nextTagged =
-        cleanAssignee && prevOrig && prevOrig.toLowerCase() !== cleanAssignee.toLowerCase()
-          ? cleanAssignee
-          : undefined;
-      await db.transaction('rw', [db.shops, db.inspections], async () => {
-        await db.shops.update(editingShopId, {
-          shopName: newShop.shopName.trim(),
-          ownerName: newShop.ownerName.trim(),
-          fssaiNo: newShop.fssaiNo.replace(/\s+/g, ''),
-          phone: newShop.phone.trim(),
-          wardArea: newShop.wardArea.trim(),
-          address: newShop.address.trim(),
-          category: newShop.category,
-          assignedFsoName: nextAssigned,
-          taggedToFsoName: nextTagged,
-          updatedAt: now,
-        });
-        if (cleanAssignee) {
-          await db.inspections
-            .where('shopId')
-            .equals(editingShopId)
-            .modify((ins) => {
-              if (!ins.assignedFsoName || isBlankOfficerName(ins.assignedFsoName)) {
-                ins.assignedFsoName = cleanAssignee;
-                ins.taggedToFsoName = undefined;
-              } else if (ins.assignedFsoName.toLowerCase() !== cleanAssignee.toLowerCase()) {
-                ins.taggedToFsoName = cleanAssignee;
-              } else {
-                ins.taggedToFsoName = undefined;
-              }
-              ins.updatedAt = now;
-            });
-        }
-      });
-      setAddModalOpen(false);
-      setEditingShopId(null);
+    setShopFormError(null);
+    if (!newShop.shopName.trim()) {
+      setShopFormError('Enter Shop / Establishment Name.');
       return;
     }
+    const fssaiErr = validateFssaiOptional(newShop.fssaiNo);
+    if (fssaiErr) {
+      setShopFormError(fssaiErr);
+      return;
+    }
+    const phoneErr = validatePhoneOptional(newShop.phone);
+    if (phoneErr) {
+      setShopFormError(phoneErr);
+      return;
+    }
+    const cleanFssai = sanitizeFssaiInput(newShop.fssaiNo);
+    const cleanPhone = sanitizePhoneInput(newShop.phone);
+    const now = Date.now();
+    const cleanAssignee = isBlankOfficerName(shopAssigneeDraft) ? '' : shopAssigneeDraft.trim();
+    try {
+      if (editingShopId) {
+        const prevShop = shops.find((s) => s.id === editingShopId);
+        const prevOrig =
+          prevShop?.assignedFsoName && !isBlankOfficerName(prevShop.assignedFsoName)
+            ? prevShop.assignedFsoName.trim()
+            : '';
+        const nextAssigned = cleanAssignee ? prevOrig || cleanAssignee : undefined;
+        const nextTagged =
+          cleanAssignee && prevOrig && prevOrig.toLowerCase() !== cleanAssignee.toLowerCase()
+            ? cleanAssignee
+            : undefined;
+        await db.transaction('rw', [db.shops, db.inspections], async () => {
+          await db.shops.update(editingShopId, {
+            shopName: newShop.shopName.trim(),
+            ownerName: newShop.ownerName.trim(),
+            fssaiNo: cleanFssai,
+            phone: cleanPhone,
+            wardArea: newShop.wardArea.trim(),
+            address: newShop.address.trim(),
+            category: newShop.category,
+            assignedFsoName: nextAssigned,
+            taggedToFsoName: nextTagged,
+            updatedAt: now,
+          });
+          if (cleanAssignee) {
+            await db.inspections
+              .where('shopId')
+              .equals(editingShopId)
+              .modify((ins) => {
+                if (!ins.assignedFsoName || isBlankOfficerName(ins.assignedFsoName)) {
+                  ins.assignedFsoName = cleanAssignee;
+                  ins.taggedToFsoName = undefined;
+                } else if (ins.assignedFsoName.toLowerCase() !== cleanAssignee.toLowerCase()) {
+                  ins.taggedToFsoName = cleanAssignee;
+                } else {
+                  ins.taggedToFsoName = undefined;
+                }
+                ins.updatedAt = now;
+              });
+          }
+        });
+        setAddModalOpen(false);
+        setEditingShopId(null);
+        return;
+      }
 
-    const id = uid('shop');
-    await db.shops.put({
-      id,
-      shopName: newShop.shopName.trim(),
-      ownerName: newShop.ownerName.trim(),
-      fssaiNo: newShop.fssaiNo.replace(/\s+/g, ''),
-      phone: newShop.phone.trim(),
-      wardArea: newShop.wardArea.trim(),
-      address: newShop.address.trim(),
-      category: newShop.category,
-      assignedFsoName: cleanAssignee || undefined,
-      noticeStatus: 'none',
-      createdAt: now,
-      updatedAt: now,
-    });
-    setAddModalOpen(false);
-    setNewShop({
-      shopName: '',
-      ownerName: '',
-      fssaiNo: '',
-      phone: '',
-      wardArea: '',
-      address: '',
-      category: 'General',
-    });
-    setSelectedShopId(id);
+      const id = uid('shop');
+      await db.shops.put({
+        id,
+        shopName: newShop.shopName.trim(),
+        ownerName: newShop.ownerName.trim(),
+        fssaiNo: cleanFssai,
+        phone: cleanPhone,
+        wardArea: newShop.wardArea.trim(),
+        address: newShop.address.trim(),
+        category: newShop.category,
+        assignedFsoName: cleanAssignee || undefined,
+        noticeStatus: 'none',
+        createdAt: now,
+        updatedAt: now,
+      });
+      setAddModalOpen(false);
+      setNewShop({
+        shopName: '',
+        ownerName: '',
+        fssaiNo: '',
+        phone: '',
+        wardArea: '',
+        address: '',
+        category: 'General',
+      });
+      setSelectedShopId(id);
+    } catch (err) {
+      setShopFormError(err instanceof Error ? err.message : 'Failed to save Shop details.');
+    }
   }
 
   const handleDeleteShop = useCallback(
     async (shopId: string) => {
       if (confirmDeleteShopId !== shopId) {
-        setConfirmDeleteShopId(shopId);
+        armDeleteShop(shopId);
         return;
       }
       await db.transaction('rw', [db.shops, db.inspections, db.samples, db.cases, db.files], async () => {
@@ -422,23 +448,29 @@ function FbosCabinetInner() {
         await db.files.where('shopId').equals(shopId).modify({ shopId: null, linkedEntityType: 'inbox' });
         await db.shops.delete(shopId);
       });
-      setConfirmDeleteShopId(null);
+      resetDeleteShop();
       setSelectedShopId(undefined);
       setImportStatus('Deleted shop folder and moved any attached PDFs/photos safely to Unfiled Inbox.');
     },
-    [confirmDeleteShopId, setSelectedShopId]
+    [confirmDeleteShopId, armDeleteShop, resetDeleteShop, setSelectedShopId]
   );
 
   const handleDeleteVisit = useCallback(
     async (visitId: string) => {
       if (confirmDeleteVisitId !== visitId) {
-        setConfirmDeleteVisitId(visitId);
+        armDeleteVisit(visitId);
         return;
       }
-      await db.inspections.delete(visitId);
-      setConfirmDeleteVisitId(null);
+      await db.transaction('rw', [db.inspections, db.shops], async () => {
+        const existing = await db.inspections.get(visitId);
+        await db.inspections.delete(visitId);
+        if (existing?.shopId) {
+          await recomputeShopStatusFromInspections(existing.shopId);
+        }
+      });
+      resetDeleteVisit();
     },
-    [confirmDeleteVisitId]
+    [confirmDeleteVisitId, armDeleteVisit, resetDeleteVisit]
   );
 
   async function handleBulkImport(e: React.ChangeEvent<HTMLInputElement>) {
@@ -448,10 +480,11 @@ function FbosCabinetInner() {
     setImportStatus('Reading Excel/CSV file (streaming memory-safe mode)...');
     try {
       if (file.name.toLowerCase().endsWith('.xlsx')) {
-        const reg = await parseImprovementRegisterFile(file);
-        if (reg && reg.rows.length > 0) {
+        const buf = await file.arrayBuffer();
+        const detected = await detectWorkbookRegisterType(file.name, buf);
+        if (detected?.isRegisterMatch) {
           setImportStatus(null);
-          setPendingRegisterImport({ parsed: reg, fileName: file.name });
+          setPendingRegisterImport({ file, fileName: file.name });
           return;
         }
       }
@@ -544,7 +577,7 @@ function FbosCabinetInner() {
     <div className="space-y-2.5 lg:h-full lg:flex lg:flex-col lg:gap-2.5 lg:space-y-0 lg:min-h-0">
       {/* Unified Mobile Sticky Header + Search & Filter Cluster */}
       <div
-        className={`sticky top-[49px] z-20 lg:static shrink-0 bg-canvas/95 backdrop-blur-md -mx-3 px-3 pt-0.5 pb-1.5 border-b border-line-subtle/50 lg:bg-transparent lg:backdrop-blur-none lg:mx-0 lg:px-0 lg:pt-0 lg:pb-0 lg:border-b-0 space-y-1.5 sm:space-y-2 ${
+        className={`sticky top-[49px] z-20 md:static shrink-0 bg-canvas -mx-3 px-3 pt-0.5 pb-1.5 border-b border-line-subtle/50 md:bg-transparent md:mx-0 md:px-0 md:pt-0 md:pb-0 md:border-b-0 space-y-1.5 sm:space-y-2 ${
           hideMobileListHeader ? 'hidden lg:block' : ''
         }`}
       >
@@ -593,7 +626,7 @@ function FbosCabinetInner() {
         </section>
 
         {/* Sticky Filter & Search Bar */}
-        <section className="fso-card rounded-2xl p-2 sm:p-2.5 space-y-1.5 sm:space-y-2 bg-surface/95 backdrop-blur-md">
+        <section className="fso-card rounded-2xl p-2 sm:p-2.5 space-y-1.5 sm:space-y-2 bg-surface">
         <div className="flex flex-col xl:flex-row xl:items-center gap-2">
           <div className="flex items-center gap-1.5 flex-1 min-w-0">
             <div className="relative flex-1 min-w-0">
@@ -813,6 +846,7 @@ function FbosCabinetInner() {
           newShop={newShop}
           shopAssigneeDraft={shopAssigneeDraft}
           knownOfficers={knownOfficers}
+          formError={shopFormError}
           onChangeNewShop={setNewShop}
           onChangeAssignee={setShopAssigneeDraft}
           onSubmit={handleAddOrUpdateShop}
@@ -842,7 +876,7 @@ function FbosCabinetInner() {
       )}
       {pendingRegisterImport && (
         <RegisterImportModal
-          parsed={pendingRegisterImport.parsed}
+          file={pendingRegisterImport.file}
           fileName={pendingRegisterImport.fileName}
           initialOfficerName={profile?.registerFsoName || profile?.name}
           onClose={() => setPendingRegisterImport(null)}
@@ -851,8 +885,8 @@ function FbosCabinetInner() {
             setOfficerFilterOverride(summary.selectedOfficer ? 'my' : 'all');
             setImportStatus(
               summary.selectedOfficer
-                ? `Imported ${summary.totalRows} rows (${summary.createdShops} new shops, ${summary.createdInspections + summary.updatedInspections} records). Automatically showing "${summary.selectedOfficer}".`
-                : `Imported ${summary.totalRows} rows (${summary.createdShops} new shops). Blank-FSO firms are flagged at the top to assign later.`
+                ? `Smart Sync complete (${summary.totalRows} rows): +${summary.createdInspections} inserted, ${summary.updatedInspections} updated under "${summary.selectedOfficer}".`
+                : `Smart Sync complete (${summary.totalRows} rows): +${summary.createdInspections} inserted, ${summary.updatedInspections} updated. Blank-FSO firms are flagged to assign anytime.`
             );
           }}
         />

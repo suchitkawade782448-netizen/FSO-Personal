@@ -239,11 +239,33 @@ export async function saveStagedFileToVault(item: StagedDropItem): Promise<Store
         lastInspectedDate: detectedDate,
         updatedAt: now,
       });
-      const existingOpen = await db.inspections
+      const openInspections = await db.inspections
         .where('shopId')
         .equals(shop.id)
         .filter((ins) => !ins.closedOnFoscos && !ins.reinspectionCompletedDate)
-        .first();
+        .toArray();
+      const targetRef = (item.extractedMeta.refNo || '').trim().toLowerCase();
+      openInspections.sort((a, b) => {
+        const aRefMatch =
+          targetRef &&
+          ((a.noticeRefNo || '').trim().toLowerCase() === targetRef ||
+            (a.foscorisRefId || '').trim().toLowerCase() === targetRef)
+            ? 0
+            : 1;
+        const bRefMatch =
+          targetRef &&
+          ((b.noticeRefNo || '').trim().toLowerCase() === targetRef ||
+            (b.foscorisRefId || '').trim().toLowerCase() === targetRef)
+            ? 0
+            : 1;
+        if (aRefMatch !== bRefMatch) return aRefMatch - bRefMatch;
+        const aRefDate = a.noticeOfflineDate || a.visitDate || '';
+        const bRefDate = b.noticeOfflineDate || b.visitDate || '';
+        const aDiff = Math.abs(new Date(aRefDate || detectedDate).getTime() - new Date(detectedDate).getTime());
+        const bDiff = Math.abs(new Date(bRefDate || detectedDate).getTime() - new Date(detectedDate).getTime());
+        return (Number.isFinite(aDiff) ? aDiff : 0) - (Number.isFinite(bDiff) ? bDiff : 0);
+      });
+      const existingOpen = openInspections[0];
       if (existingOpen) {
         await db.inspections.update(existingOpen.id, {
           foscorisRefId: item.extractedMeta.refNo || existingOpen.foscorisRefId,
@@ -375,10 +397,15 @@ export function findDuplicateShopClusters(shops: FboShop[]): FboShop[][] {
       const b = prep[j];
       if (visited.has(b.shop.id)) continue;
 
+      const bothFullDistinctLic =
+        a.lic.length === 14 && b.lic.length === 14 && a.lic !== b.lic;
+      if (bothFullDistinctLic) continue;
+
       const sameKey =
         hasKey &&
-        b.key.length >= 4 &&
-        (a.key === b.key || a.key.includes(b.key) || b.key.includes(a.key));
+        a.key.length >= 6 &&
+        b.key.length >= 6 &&
+        a.key === b.key;
       const sameLic =
         hasLic &&
         Boolean(b.tail11) &&

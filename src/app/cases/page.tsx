@@ -5,9 +5,11 @@ import Link from 'next/link';
 import { Briefcase, CalendarPlus, Plus, Trash2, X } from 'lucide-react';
 import { useFsoData } from '@/context/FsoDataContext';
 import { useWorkspaceSection } from '@/context/WorkspaceContext';
-import { db, daysDiffFromToday, formatDisplayDate, todayISO } from '@/lib/db';
+import { useAutoResetConfirm } from '@/hooks/useAutoResetConfirm';
+import { db, daysDiffFromToday, formatDisplayDate } from '@/lib/db';
 import { createCaseRecord, updateCaseRecord } from '@/lib/caseActions';
 import { downloadCalendarEventIcs } from '@/lib/caseExporter';
+import { clampNonNegativeNumber, isValidIsoDate } from '@/lib/validation';
 import type { LegalCaseRecord } from '@/lib/types';
 import ModalPortal from '@/components/ui/ModalPortal';
 import ThemeSelect from '@/components/ui/ThemeSelect';
@@ -31,7 +33,9 @@ export default function CasesPage() {
   const { draft: caseDraft, update: updateCaseDraft } = useWorkspaceSection('cases');
   const { shops, samples, cases } = useFsoData();
 
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const { armedId: confirmDeleteId, arm: armDelete, reset: resetDelete } = useAutoResetConfirm();
+  const [visibleLimit, setVisibleLimit] = useState(50);
+  const [caseError, setCaseError] = useState<string | null>(null);
   const { modalOpen, shopId, sampleId, caseType, caseNumber, nextHearingDate, sec77LimitDate, notes } =
     caseDraft;
 
@@ -79,38 +83,54 @@ export default function CasesPage() {
 
   async function handleSaveCase(e: React.FormEvent) {
     e.preventDefault();
-    if (!shopId) return;
+    setCaseError(null);
+    if (!shopId) {
+      setCaseError('Select a Shop / FBO first.');
+      return;
+    }
+    if (nextHearingDate && !isValidIsoDate(nextHearingDate)) {
+      setCaseError('Enter a valid Next Hearing Date.');
+      return;
+    }
+    if (sec77LimitDate && !isValidIsoDate(sec77LimitDate)) {
+      setCaseError('Enter a valid Sec 77 1-Year Limit Date.');
+      return;
+    }
     const linkedSample = sampleId ? sampleMap.get(sampleId) : undefined;
-    await createCaseRecord({
-      shopId,
-      sampleId: sampleId || undefined,
-      caseType,
-      caseNumber,
-      nextHearingDate: nextHearingDate || undefined,
-      sec77LimitDate: sec77LimitDate || linkedSample?.sec77LimitDate,
-      status: caseNumber.trim() ? 'filed' : 'do_sanction_pending',
-      notes,
-    });
-    setModalOpen(false);
-    setCaseNumber('');
-    setNextHearingDate('');
-    setSec77LimitDate('');
-    setNotes('');
-    setSampleId('');
+    try {
+      await createCaseRecord({
+        shopId,
+        sampleId: sampleId || undefined,
+        caseType,
+        caseNumber,
+        nextHearingDate: nextHearingDate || undefined,
+        sec77LimitDate: sec77LimitDate || linkedSample?.sec77LimitDate,
+        status: caseNumber.trim() ? 'filed' : 'do_sanction_pending',
+        notes,
+      });
+      setModalOpen(false);
+      setCaseNumber('');
+      setNextHearingDate('');
+      setSec77LimitDate('');
+      setNotes('');
+      setSampleId('');
+    } catch (err) {
+      setCaseError(err instanceof Error ? err.message : 'Failed to save case.');
+    }
   }
 
   async function handleDeleteCase(id: string) {
     if (confirmDeleteId !== id) {
-      setConfirmDeleteId(id);
+      armDelete(id);
       return;
     }
     await db.cases.delete(id);
-    setConfirmDeleteId(null);
+    resetDelete();
   }
 
   return (
     <div className="space-y-3 lg:space-y-0 lg:h-full lg:flex lg:flex-col lg:gap-3 lg:min-h-0">
-      <section className="sticky top-[49px] z-20 lg:static bg-surface/95 backdrop-blur-md shrink-0 fso-card rounded-2xl p-3 sm:p-4 flex items-center justify-between gap-2.5">
+      <section className="sticky top-[49px] z-20 md:static bg-surface shrink-0 fso-card rounded-2xl p-3 sm:p-4 flex items-center justify-between gap-2.5">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <div className="p-1.5 rounded-xl bg-indigo-500/10 text-indigo-600 ring-1 ring-indigo-500/20 shrink-0">
@@ -133,11 +153,12 @@ export default function CasesPage() {
           type="button"
           disabled={shops.length === 0}
           onClick={() => {
+            setCaseError(null);
             setShopId(shops[0]?.id || '');
             setSec77LimitDate('');
             setModalOpen(true);
           }}
-          className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:-translate-y-0.5 transition-all disabled:opacity-40 cursor-pointer shrink-0"
+          className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:-translate-y-0.5 transition-transform disabled:opacity-40 cursor-pointer shrink-0"
         >
           <Plus className="w-4 h-4" />
           Add Case
@@ -150,8 +171,9 @@ export default function CasesPage() {
             No active legal cases yet. You can add one here or create directly from a failed sample on the Samples tab.
           </div>
         ) : (
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 fso-stagger">
-          {cases.map((c) => {
+          <div className="space-y-3">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+          {cases.slice(0, visibleLimit).map((c) => {
             const shop = shopMap.get(c.shopId);
             const smp = c.sampleId ? sampleMap.get(c.sampleId) : undefined;
             const sec77Days = daysDiffFromToday(c.sec77LimitDate);
@@ -228,7 +250,13 @@ export default function CasesPage() {
                       type="number"
                       min={0}
                       defaultValue={c.penaltyAmountRs || ''}
-                      onBlur={(e) => updateCaseRecord(c.id, { penaltyAmountRs: Number(e.target.value) || undefined })}
+                      onBlur={(e) => {
+                        const cleanPenalty = clampNonNegativeNumber(e.target.value);
+                        if (Number(e.target.value) < 0) {
+                          e.target.value = cleanPenalty ? String(cleanPenalty) : '';
+                        }
+                        updateCaseRecord(c.id, { penaltyAmountRs: cleanPenalty > 0 ? cleanPenalty : undefined });
+                      }}
                       placeholder="0"
                       className="w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface-muted text-ink"
                     />
@@ -294,6 +322,18 @@ export default function CasesPage() {
             );
           })}
           </div>
+          {cases.length > visibleLimit && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((prev) => prev + 50)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold border border-line bg-surface text-ink hover:border-brand cursor-pointer"
+              >
+                Show More ({Math.min(50, cases.length - visibleLimit)} of {cases.length - visibleLimit} remaining)
+              </button>
+            </div>
+          )}
+          </div>
         )}
       </div>
 
@@ -357,13 +397,18 @@ export default function CasesPage() {
               </label>
               <label className="space-y-1 sm:col-span-2">
                 <span className="font-semibold text-ink-secondary">Sec 77 1-Year Limit Date (Optional, defaults +365d)</span>
-                <input type="date" value={sec77LimitDate} onChange={(e) => setSec77LimitDate(e.target.value)} min={todayISO()} className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink" />
+                <input type="date" value={sec77LimitDate} onChange={(e) => setSec77LimitDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink" />
               </label>
               <label className="space-y-1 sm:col-span-2">
                 <span className="font-semibold text-ink-secondary">Notes</span>
                 <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink" />
               </label>
             </div>
+            {caseError && (
+              <div role="alert" className="p-2.5 rounded-xl bg-danger-bg border border-danger-border text-xs text-danger-ink">
+                {caseError}
+              </div>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setModalOpen(false)} className="px-3.5 py-2 rounded-lg text-xs border border-line text-ink-secondary cursor-pointer">Cancel</button>
               <button type="submit" className="px-4 py-2 rounded-lg text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover cursor-pointer">Create Case</button>

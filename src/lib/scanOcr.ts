@@ -18,22 +18,33 @@ async function renderPdfPagesToCanvases(
   pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
 
   const buf = await blob.arrayBuffer();
-  const pdf = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
-  const count = Math.min(pdf.numPages, maxPages);
+  const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buf) });
+  const pdf = await loadingTask.promise;
   const canvases: HTMLCanvasElement[] = [];
-
-  for (let p = 1; p <= count; p++) {
-    const page = await pdf.getPage(p);
-    const viewport = page.getViewport({ scale });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(viewport.width));
-    canvas.height = Math.max(1, Math.round(viewport.height));
-    const ctx = canvas.getContext('2d');
-    if (!ctx) continue;
-    await page.render({ canvasContext: ctx, viewport, canvas }).promise;
-    canvases.push(canvas);
+  try {
+    const count = Math.min(pdf.numPages, maxPages);
+    for (let p = 1; p <= count; p++) {
+      const page = await pdf.getPage(p);
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+      await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+      canvases.push(canvas);
+    }
+    return { canvases, totalPages: pdf.numPages };
+  } finally {
+    await loadingTask.destroy().catch(() => {});
   }
-  return { canvases, totalPages: pdf.numPages };
+}
+
+function releaseCanvases(canvases: HTMLCanvasElement[]) {
+  for (const c of canvases) {
+    c.width = 0;
+    c.height = 0;
+  }
 }
 
 /**
@@ -47,12 +58,16 @@ export async function renderPdfPreviewPages(
   const maxPages = options?.maxPages ?? 12;
   const scale = options?.scale ?? 1.65;
   const { canvases, totalPages } = await renderPdfPagesToCanvases(blob, maxPages, scale);
-  const pageUrls = canvases.map((c) => c.toDataURL('image/png'));
-  return {
-    pageUrls,
-    totalPages,
-    truncated: totalPages > maxPages,
-  };
+  try {
+    const pageUrls = canvases.map((c) => c.toDataURL('image/png'));
+    return {
+      pageUrls,
+      totalPages,
+      truncated: totalPages > maxPages,
+    };
+  } finally {
+    releaseCanvases(canvases);
+  }
 }
 
 /**
@@ -84,9 +99,13 @@ export async function runScanOcrOnFile(
     const isPdf = mimeType === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf');
     if (isPdf) {
       const { canvases } = await renderPdfPagesToCanvases(blob, 8, 2.2);
-      for (const c of canvases) {
-        const res = await worker.recognize(c);
-        if (res?.data?.text?.trim()) collected.push(res.data.text.trim());
+      try {
+        for (const c of canvases) {
+          const res = await worker.recognize(c);
+          if (res?.data?.text?.trim()) collected.push(res.data.text.trim());
+        }
+      } finally {
+        releaseCanvases(canvases);
       }
     } else {
       const res = await worker.recognize(blob);

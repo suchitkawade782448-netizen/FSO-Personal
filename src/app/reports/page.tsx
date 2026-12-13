@@ -12,8 +12,7 @@ import {
 } from 'lucide-react';
 import { useFsoData } from '@/context/FsoDataContext';
 import { useWorkspaceSection, type ReportsTab } from '@/context/WorkspaceContext';
-import { parseImprovementRegisterFile, type ParsedImprovementRegisterResult } from '@/lib/registerParser';
-import type { StoredFile } from '@/lib/types';
+import type { StoredFileMeta } from '@/lib/types';
 
 const ImprovementRegisterPanel = dynamic(
   () => import('@/components/field/ImprovementRegisterPanel'),
@@ -62,62 +61,48 @@ function ReportsAndBackupInner() {
   const { tabOverride } = draft;
   const setTabOverride = (val: CanonicalReportsTab) => update({ tabOverride: val });
 
-  const activeTab: CanonicalReportsTab = normalizeReportsTab(tabOverride ?? initialTab);
+  const hasParamTab =
+    paramTab === 'analytics' ||
+    paramTab === 'register' ||
+    paramTab === 'mis' ||
+    paramTab === 'backup' ||
+    paramTab === 'guide';
 
-  // Lazy-mount each tab cleanly once visited, and preserve state + scroll position on tab switch
-  const [visitedTabs, setVisitedTabs] = useState<CanonicalReportsTab[]>(() => [activeTab]);
+  const activeTab: CanonicalReportsTab = normalizeReportsTab(
+    hasParamTab ? paramTab : tabOverride ?? initialTab
+  );
+
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [previewFile, setPreviewFile] = useState<StoredFile | null>(null);
+  const [previewFile, setPreviewFile] = useState<StoredFileMeta | null>(null);
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [pendingRegisterImport, setPendingRegisterImport] = useState<{
-    parsed: ParsedImprovementRegisterResult;
+    file: File;
     fileName: string;
   } | null>(null);
   const registerUploadRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (
-      paramTab === 'analytics' ||
-      paramTab === 'register' ||
-      paramTab === 'mis' ||
-      paramTab === 'backup' ||
-      paramTab === 'guide'
-    ) {
-      queueMicrotask(() => {
-        update({ tabOverride: paramTab });
-      });
+    if (hasParamTab && tabOverride !== paramTab) {
+      update({ tabOverride: paramTab as ReportsTab });
     }
-  }, [paramTab, update]);
+  }, [hasParamTab, paramTab, tabOverride, update]);
 
   function selectTab(tab: CanonicalReportsTab) {
-    setVisitedTabs((prev) => (prev.includes(tab) ? prev : [...prev, tab]));
     setTabOverride(tab);
   }
-
-  const isMounted = (tab: CanonicalReportsTab) => tab === activeTab || visitedTabs.includes(tab);
 
   async function handleUploadZoneRegister(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    setStatusMsg('Reading Zone Improvement Register Excel (streaming mode)...');
-    try {
-      const parsed = await parseImprovementRegisterFile(file);
-      if (!parsed || parsed.rows.length === 0) {
-        setStatusMsg('Could not detect Improvement Register columns (FSO Name, Firm Name & Address, Licence No.).');
-        return;
-      }
-      setStatusMsg(null);
-      setPendingRegisterImport({ parsed, fileName: file.name });
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Failed to parse Excel register.');
-    }
+    setStatusMsg(null);
+    setPendingRegisterImport({ file, fileName: file.name });
   }
 
   return (
     <div className="space-y-3 lg:space-y-0 lg:h-full lg:flex lg:flex-col lg:gap-3 lg:min-h-0">
       {/* Top Internal Navigation Tabs Bar (4 clean sticky tabs fitting all mobile widths) */}
-      <section className="sticky top-[49px] z-20 lg:static bg-surface/95 backdrop-blur-md -mx-3 px-2.5 sm:mx-0 lg:bg-surface lg:backdrop-blur-md no-print shrink-0 min-h-[44px] sm:min-h-0 fso-card rounded-none sm:rounded-2xl border-x-0 sm:border-x py-1 sm:p-2 flex items-center justify-between gap-2">
+      <section className="sticky top-[49px] z-20 md:static bg-surface -mx-3 px-2.5 sm:mx-0 md:bg-surface no-print shrink-0 min-h-[44px] sm:min-h-0 fso-card rounded-none sm:rounded-2xl border-x-0 sm:border-x py-1 sm:p-2 flex items-center justify-between gap-2">
         <div
           className="flex items-center justify-between sm:justify-start gap-0.5 sm:gap-1 p-0.5 sm:p-1 rounded-xl sm:rounded-2xl bg-surface-muted border border-line-subtle w-full sm:w-auto overflow-x-auto no-scrollbar"
           role="tablist"
@@ -201,7 +186,7 @@ function ReportsAndBackupInner() {
           </button>
         </div>
 
-        <span className="text-[11px] font-medium text-ink-muted hidden md:inline px-2 shrink-0">
+        <span className="text-[11px] font-medium text-ink-muted hidden xl:inline px-2 shrink-0">
           {shops.length} Shops · {files.length} Files · {samples.length} Samples
         </span>
       </section>
@@ -221,10 +206,10 @@ function ReportsAndBackupInner() {
         className="hidden"
       />
 
-      {/* Keep-alive containers preserve filter, chart & scroll state on tab switch */}
+      {/* Single Active Tab Mount (preserves filter state in WorkspaceContext without hidden Canvas/DOM cost) */}
       <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pane-scroll print-reset-scroll lg:pr-1 lg:p-0.5">
-        {isMounted('register') && (
-          <div className={activeTab === 'register' ? 'no-print lg:h-full min-h-0 flex flex-col' : 'hidden'}>
+        {activeTab === 'register' && (
+          <div className="no-print lg:h-full min-h-0 flex flex-col">
             <ImprovementRegisterPanel
               profile={profile}
               shops={shops}
@@ -235,24 +220,22 @@ function ReportsAndBackupInner() {
           </div>
         )}
 
-        {isMounted('mis') && (
-          <div className={activeTab === 'mis' ? 'block' : 'hidden'}>
-            <MisAndChartsTab
-              onStatusMsg={setStatusMsg}
-              onPreviewFile={setPreviewFile}
-              onOpenRegisterModal={() => setRegisterModalOpen(true)}
-            />
-          </div>
+        {activeTab === 'mis' && (
+          <MisAndChartsTab
+            onStatusMsg={setStatusMsg}
+            onPreviewFile={setPreviewFile}
+            onOpenRegisterModal={() => setRegisterModalOpen(true)}
+          />
         )}
 
-        {isMounted('backup') && (
-          <div className={activeTab === 'backup' ? 'no-print block' : 'hidden'}>
+        {activeTab === 'backup' && (
+          <div className="no-print">
             <DriveAndBackupTab onStatusMsg={setStatusMsg} />
           </div>
         )}
 
-        {isMounted('guide') && (
-          <div className={activeTab === 'guide' ? 'no-print block' : 'hidden'}>
+        {activeTab === 'guide' && (
+          <div className="no-print">
             <FieldGuideTab />
           </div>
         )}
@@ -274,7 +257,7 @@ function ReportsAndBackupInner() {
       )}
       {pendingRegisterImport && (
         <RegisterImportModal
-          parsed={pendingRegisterImport.parsed}
+          file={pendingRegisterImport.file}
           fileName={pendingRegisterImport.fileName}
           initialOfficerName={profile?.registerFsoName || profile?.name}
           onClose={() => setPendingRegisterImport(null)}
@@ -283,8 +266,8 @@ function ReportsAndBackupInner() {
             selectTab('register');
             setStatusMsg(
               summary.selectedOfficer
-                ? `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops, ${summary.createdInspections + summary.updatedInspections} records synced under "${summary.selectedOfficer}").`
-                : `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops). Blank-FSO rows are flagged at the top to assign anytime.`
+                ? `Smart Sync complete (${summary.totalRows} rows): +${summary.createdInspections} inserted, ${summary.updatedInspections} updated under "${summary.selectedOfficer}".`
+                : `Smart Sync complete (${summary.totalRows} rows): +${summary.createdInspections} inserted, ${summary.updatedInspections} updated. Blank-FSO rows remain flagged to assign anytime.`
             );
           }}
         />

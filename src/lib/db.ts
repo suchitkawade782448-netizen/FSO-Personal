@@ -1,5 +1,17 @@
 import Dexie, { type Table } from 'dexie';
 import type {
+  ImportBatchRecord,
+  ImportStagingRecord,
+  RecordChangeHistoryEntry,
+  RegisterColumnMappingProfile,
+  RegisterRecordEntity,
+} from './importEngine/types';
+import {
+  buildCanonicalFromEntities,
+  computeBusinessContentHash,
+} from './importEngine/normalizer';
+import { resolveImprovementBusinessKey } from './importEngine/keyResolver';
+import type {
   CustomTemplate,
   FboShop,
   InspectionRecord,
@@ -17,6 +29,11 @@ export class FsoAssistantDB extends Dexie {
   samples!: Table<SampleRecord, string>;
   cases!: Table<LegalCaseRecord, string>;
   templates!: Table<CustomTemplate, string>;
+  registerRecords!: Table<RegisterRecordEntity, string>;
+  importBatches!: Table<ImportBatchRecord, string>;
+  importStagingRecords!: Table<ImportStagingRecord, string>;
+  recordChangeHistory!: Table<RecordChangeHistoryEntry, string>;
+  registerColumnMappings!: Table<RegisterColumnMappingProfile, string>;
 
   constructor() {
     super('MaharashtraFsoAssistantDB');
@@ -50,10 +67,97 @@ export class FsoAssistantDB extends Dexie {
       cases: 'id, shopId, sampleId, caseType, nextHearingDate, status, createdAt, updatedAt',
       templates: 'id, templateType, createdAt, updatedAt',
     });
+
+    this.version(4)
+      .stores({
+        profile: 'id',
+        shops: 'id, shopName, fssaiNo, wardArea, noticeStatus, assignedFsoName, taggedToFsoName, businessKey, createdAt, updatedAt',
+        files: 'id, shopId, linkedEntityType, linkedEntityId, docCategory, fileName, sha256Hash, createdAt',
+        inspections:
+          'id, shopId, visitDate, outcome, source, assignedFsoName, taggedToFsoName, closedOnFoscos, noticeDueDate, reinspectionDueDate, [registerType+businessKey], businessKey, createdAt, updatedAt',
+        samples: 'id, shopId, sampleCode, sampleType, status, sampleDate, labReportDueDate, sec77LimitDate, createdAt, updatedAt',
+        cases: 'id, shopId, sampleId, caseType, nextHearingDate, status, createdAt, updatedAt',
+        templates: 'id, templateType, createdAt, updatedAt',
+        registerRecords:
+          '&id, &[registerType+businessKey], registerType, entityTable, entityId, shopId, contentHash, version, lastImportBatchId, updatedAt',
+        importBatches:
+          '&id, registerType, fileHash, fileName, importStatus, importedBy, importedAt',
+        importStagingRecords:
+          '&id, batchId, [batchId+classification], [batchId+resolution], businessKey, createdAt',
+        recordChangeHistory:
+          '&id, [registerType+businessKey], importBatchId, entityId, action, changedBy, changedAt',
+        registerColumnMappings:
+          '&id, &[registerType+headerSignature], registerType, updatedAt',
+      })
+      .upgrade(async (tx) => {
+        const shops = (await tx.table('shops').toArray()) as FboShop[];
+        const shopMap = new Map(shops.map((s) => [s.id, s]));
+        const inspections = (await tx.table('inspections').toArray()) as InspectionRecord[];
+        const regByKey = new Map<string, RegisterRecordEntity>();
+        const insUpdates: InspectionRecord[] = [];
+
+        for (const ins of inspections) {
+          if (ins.source !== 'excel_register' && ins.source !== 'combined') continue;
+          const shop = shopMap.get(ins.shopId);
+          const canonical = buildCanonicalFromEntities(ins, shop);
+          const resolved = resolveImprovementBusinessKey({
+            explicitRef: ins.foscorisRefId || ins.noticeRefNo,
+            canonical,
+          });
+          if (!resolved.businessKey) continue;
+
+          const contentHash = computeBusinessContentHash(canonical);
+          const mapKey = `improvement_register::${resolved.businessKey}`;
+          const prev = regByKey.get(mapKey);
+
+          // Deduplicate safely if pre-v4 uploads already left duplicate rows for the same businessKey
+          if (!prev || ins.updatedAt >= prev.updatedAt) {
+            regByKey.set(mapKey, {
+              id: prev?.id || `reg_${ins.id}`,
+              registerType: 'improvement_register',
+              businessKey: resolved.businessKey,
+              keyTier: resolved.keyTier,
+              entityTable: 'inspections',
+              entityId: ins.id,
+              shopId: ins.shopId,
+              businessData: canonical,
+              contentHash,
+              version: ins.version || 1,
+              lastImportBatchId: ins.lastImportBatchId,
+              createdAt: ins.createdAt,
+              updatedAt: ins.updatedAt,
+            });
+          }
+
+          if (ins.businessKey !== resolved.businessKey || !ins.registerType || !ins.contentHash) {
+            insUpdates.push({
+              ...ins,
+              registerType: 'improvement_register',
+              businessKey: resolved.businessKey,
+              contentHash,
+              version: ins.version || 1,
+            });
+          }
+        }
+
+        const dedupedRegs = Array.from(regByKey.values());
+        if (dedupedRegs.length > 0) {
+          await tx.table('registerRecords').bulkPut(dedupedRegs);
+        }
+        if (insUpdates.length > 0) {
+          await tx.table('inspections').bulkPut(insUpdates);
+        }
+      });
   }
 }
 
 export const db = new FsoAssistantDB();
+
+if (typeof window !== 'undefined') {
+  db.on('ready', () => {
+    void requestPersistentStorage();
+  });
+}
 
 export function uid(prefix = 'id'): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -71,9 +175,17 @@ export function todayISO(): string {
 }
 
 export function addDaysISO(baseIso: string, days: number): string {
-  const [y, m, d] = baseIso.split('-').map(Number);
-  const dt = new Date(y, (m || 1) - 1, d || 1);
-  dt.setDate(dt.getDate() + days);
+  const match = String(baseIso || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return '';
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d) || m < 1 || m > 12 || d < 1 || d > 31) {
+    return '';
+  }
+  const dt = new Date(y, m - 1, d);
+  if (Number.isNaN(dt.getTime())) return '';
+  dt.setDate(dt.getDate() + (Number.isFinite(days) ? days : 0));
   const yy = dt.getFullYear();
   const mm = String(dt.getMonth() + 1).padStart(2, '0');
   const dd = String(dt.getDate()).padStart(2, '0');
@@ -133,6 +245,11 @@ export async function requestPersistentStorage(): Promise<boolean> {
   }
 }
 
+export async function getFileBlob(fileId: string): Promise<Blob | null> {
+  const rec = await db.files.get(fileId);
+  return rec?.blob || null;
+}
+
 export async function getStorageSummary(): Promise<{
   totalFileBytes: number;
   fileCount: number;
@@ -140,8 +257,15 @@ export async function getStorageSummary(): Promise<{
   quotaBytes?: number;
   usageBytes?: number;
 }> {
-  const [files, shopCount] = await Promise.all([db.files.toArray(), db.shops.count()]);
-  const totalFileBytes = files.reduce((sum, f) => sum + (f.sizeBytes || 0), 0);
+  let totalFileBytes = 0;
+  let fileCount = 0;
+  const [, shopCount] = await Promise.all([
+    db.files.each((f) => {
+      totalFileBytes += f.sizeBytes || 0;
+      fileCount++;
+    }),
+    db.shops.count(),
+  ]);
   let quotaBytes: number | undefined;
   let usageBytes: number | undefined;
   if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
@@ -153,5 +277,5 @@ export async function getStorageSummary(): Promise<{
       // ignore on restricted environments
     }
   }
-  return { totalFileBytes, fileCount: files.length, shopCount, quotaBytes, usageBytes };
+  return { totalFileBytes, fileCount, shopCount, quotaBytes, usageBytes };
 }

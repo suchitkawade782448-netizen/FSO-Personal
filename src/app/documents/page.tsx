@@ -22,15 +22,11 @@ import { db, formatDisplayDate } from '@/lib/db';
 import { shareOrDownloadFile } from '@/lib/caseExporter';
 import {
   buildDocPreviewModel,
-  buildStandardDocxBlob,
   DOC_TYPE_DEFINITIONS,
-  fillCustomDocxTemplate,
-  fillOfficialTemplateFromUrl,
-  saveDocxToShopVault,
   type DocBuilderInput,
   type DocTemplateType,
   type RenderedDocModel,
-} from '@/lib/docxEngine';
+} from '@/lib/docPreviewModel';
 import { getCachedFssReferenceSync, getFssReferenceData, type FssDefectPhrase } from '@/lib/referenceCache';
 import type { FboShop, OfficerProfile } from '@/lib/types';
 
@@ -269,6 +265,12 @@ function DocumentsStudioInner() {
       seizedItems: form.seizedItemsText || form.foodItem || linkedSample?.foodItem || '',
     };
 
+    const {
+      buildStandardDocxBlob,
+      fillCustomDocxTemplate,
+      fillOfficialTemplateFromUrl,
+    } = await import('@/lib/docxEngine');
+
     if (!hasCustomEdits && customTemplate) {
       const blob = await fillCustomDocxTemplate(customTemplate.blob, dataMap);
       return { blob, fileName };
@@ -286,16 +288,21 @@ function DocumentsStudioInner() {
   }
 
   async function handleDownloadDocx(alsoSaveToVault: boolean) {
+    if (!selectedShop) {
+      setStatusMsg(
+        alsoSaveToVault
+          ? 'Add or pick a real Shop Folder first to save directly into its vault.'
+          : 'Add or select a real Shop Folder first so the Word file has real FBO details instead of sample placeholder text.'
+      );
+      return;
+    }
     setBusy(true);
     setStatusMsg(null);
     try {
       const res = await buildDocxForCurrentState();
       if (!res || !previewModel) return;
       if (alsoSaveToVault) {
-        if (!selectedShop) {
-          setStatusMsg('Add or pick a real Shop Folder first to save directly into its vault.');
-          return;
-        }
+        const { saveDocxToShopVault } = await import('@/lib/docxEngine');
         await saveDocxToShopVault(selectedShop.id, form.docType, res.fileName, res.blob, previewModel);
         setStatusMsg(`Saved "${res.fileName}" directly inside ${selectedShop.shopName}'s Case Cabinet!`);
       } else {
@@ -375,7 +382,7 @@ function DocumentsStudioInner() {
   return (
     <div className="space-y-3 lg:space-y-0 lg:h-full lg:grid lg:grid-cols-12 lg:gap-4 lg:min-h-0">
       {/* Sticky Mobile Bar for Steps + Live A4 Toggle (< lg) */}
-      <div className="no-print lg:hidden sticky top-[49px] z-20 -mx-3 px-3 py-1 h-[46px] bg-canvas/95 backdrop-blur-md">
+      <div className="no-print lg:hidden sticky top-[49px] md:top-0 z-20 -mx-3 px-3 py-1 h-[46px] bg-canvas">
         <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-surface border border-line-subtle shadow-xs text-[11px]">
           <div className="grid grid-cols-3 gap-1 flex-1" role="tablist" aria-label="Document Builder Steps Mobile">
             {(
@@ -424,7 +431,7 @@ function DocumentsStudioInner() {
           mobilePreviewOpen ? 'hidden lg:flex' : 'flex flex-col'
         }`}
       >
-        <div className="shrink-0 space-y-1.5 sm:space-y-2 pb-2 sm:pb-2.5 border-b border-line-subtle sticky top-[95px] z-10 lg:static bg-surface/95 backdrop-blur-md -mx-3.5 px-3.5 pt-1 -mt-1 rounded-t-2xl lg:rounded-none lg:mx-0 lg:px-0 lg:pt-0 lg:mt-0 lg:bg-transparent">
+        <div className="shrink-0 space-y-1.5 sm:space-y-2 pb-2 sm:pb-2.5 border-b border-line-subtle sticky top-[95px] z-10 lg:static bg-surface -mx-3.5 px-3.5 pt-1 -mt-1 rounded-t-2xl lg:rounded-none lg:mx-0 lg:px-0 lg:pt-0 lg:mt-0 lg:bg-transparent">
           <div>
             <div className="flex items-center gap-2">
               <FileText className="w-4 h-4 sm:w-5 sm:h-5 text-brand shrink-0" />

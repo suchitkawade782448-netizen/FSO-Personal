@@ -1,8 +1,9 @@
 'use client';
 
-import React, { memo, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { memo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import ModalPortal from '@/components/ui/ModalPortal';
 import {
   BellRing,
   Lock,
@@ -69,6 +70,7 @@ const TopNavBar = memo(function TopNavBar({
   onOpenAlerts,
 }: TopNavBarProps) {
   const [drawerOpenPath, setDrawerOpenPath] = useState<string | null>(null);
+  const router = useRouter();
   const mobileDrawerOpen =
     controlledDrawerOpen !== undefined ? controlledDrawerOpen : drawerOpenPath === pathname;
 
@@ -80,18 +82,6 @@ const TopNavBar = memo(function TopNavBar({
     if (onCloseMobileDrawer) onCloseMobileDrawer();
     else setDrawerOpenPath(null);
   };
-
-  useEffect(() => {
-    if (!mobileDrawerOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (onCloseMobileDrawer) onCloseMobileDrawer();
-        else setDrawerOpenPath(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobileDrawerOpen, onCloseMobileDrawer]);
 
   const stageByHref = new Map(guidance.stages.map((s) => [s.href, s]));
 
@@ -108,7 +98,7 @@ const TopNavBar = memo(function TopNavBar({
             onClick={openDrawer}
             aria-label="Open Navigation Menu"
             title="Open Navigation Menu"
-            className="lg:hidden p-1.5 rounded-lg bg-surface-muted text-ink border border-line hover:opacity-85 active:scale-95 transition-transform cursor-pointer shrink-0"
+            className="md:hidden p-1.5 rounded-lg bg-surface-muted text-ink border border-line hover:opacity-85 active:scale-95 transition-transform cursor-pointer shrink-0"
           >
             <Menu className="w-4 h-4" />
           </button>
@@ -209,20 +199,18 @@ const TopNavBar = memo(function TopNavBar({
         </div>
       </div>
 
-      {/* Mobile / Tablet Slide-Over Sidebar Drawer (< lg) */}
-      {mobileDrawerOpen &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-50 lg:hidden flex bg-overlay backdrop-blur-xs"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) closeDrawer();
-            }}
+      {/* Mobile Slide-Over Sidebar Drawer (< md) */}
+      {mobileDrawerOpen && (
+        <ModalPortal
+          onClose={closeDrawer}
+          zIndexClass="z-50 md:hidden"
+          alignClass="items-stretch justify-start p-0"
+          ariaLabel="Mobile Sidebar Navigation"
+        >
+          <aside
+            aria-label="Mobile Sidebar Navigation"
+            className="w-[280px] max-w-[84vw] h-full bg-surface border-r border-line shadow-2xl flex flex-col"
           >
-            <aside
-              aria-label="Mobile Sidebar Navigation"
-              className="w-[280px] max-w-[84vw] h-full bg-surface border-r border-line shadow-2xl flex flex-col"
-            >
               <div className="px-4 py-3 border-b border-line-subtle flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -261,6 +249,8 @@ const TopNavBar = memo(function TopNavBar({
                     <Link
                       key={item.href}
                       href={item.href}
+                      onMouseEnter={() => router.prefetch(item.href)}
+                      onTouchStart={() => router.prefetch(item.href)}
                       onClick={closeDrawer}
                       className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
                         active
@@ -328,9 +318,8 @@ const TopNavBar = memo(function TopNavBar({
                 </button>
               </div>
             </aside>
-          </div>,
-          document.body
-        )}
+        </ModalPortal>
+      )}
     </div>
   );
 });

@@ -4,6 +4,18 @@ import Docxtemplater from 'docxtemplater';
 import PizZip from 'pizzip';
 import { describe, expect, it } from 'vitest';
 import { buildOfflineFormattedDraft } from '@/lib/aiAgent';
+import { createSessionToken, verifySessionToken } from '@/lib/authSession';
+import { addDaysISO } from '@/lib/db';
+import { findDuplicateShopClusters } from '@/lib/fileActions';
+import {
+  clampNonNegativeNumber,
+  isValidIsoDate,
+  nextUniqueSampleCode,
+  sanitizeFssaiInput,
+  sanitizePhoneInput,
+  validateFssaiOptional,
+  validatePhoneOptional,
+} from '@/lib/validation';
 import {
   BackupPasswordError,
   decryptBytesWithPassword,
@@ -887,5 +899,134 @@ describe('registerParser & officer tagging workflow', () => {
       's2',
       's3',
     ]);
+  });
+
+  it('validates FSSAI, phone, non-negative numbers, ISO dates, and unique sample codes', () => {
+    expect(sanitizeFssaiInput('1152-4001-0004-12abc')).toBe('11524001000412');
+    expect(validateFssaiOptional('')).toBeNull();
+    expect(validateFssaiOptional('11524001000412')).toBeNull();
+    expect(validateFssaiOptional('12345')).not.toBeNull();
+
+    expect(sanitizePhoneInput('+91 98220-11223')).toBe('+919822011223');
+    expect(validatePhoneOptional('+919822011223')).toBeNull();
+    expect(validatePhoneOptional('9822011223')).toBeNull();
+    expect(validatePhoneOptional('123')).not.toBeNull();
+
+    expect(clampNonNegativeNumber('-500')).toBe(0);
+    expect(clampNonNegativeNumber('320.5')).toBe(320.5);
+    expect(isValidIsoDate('2026-02-31')).toBe(false);
+    expect(isValidIsoDate('2026-12-13')).toBe(true);
+
+    expect(nextUniqueSampleCode(['SMP-2026-001', 'SMP-2026-004'], 'SMP-2026')).toBe('SMP-2026-005');
+  });
+
+  it('guards addDaysISO on invalid dates and masks +91 phones / spaced FSSAI without corrupting prose', () => {
+    expect(addDaysISO('', 14)).toBe('');
+    expect(addDaysISO('invalid-date', 14)).toBe('');
+    expect(addDaysISO('2026-12-10', 14)).toBe('2026-12-24');
+
+    const shopsWithShortName: FboShop[] = [
+      ...SAMPLE_SHOPS,
+      {
+        id: 'shop_short',
+        shopName: 'Pan',
+        ownerName: 'Ram',
+        fssaiNo: '11521003000099',
+        phone: '',
+        address: 'Main Road',
+        wardArea: 'Ward A',
+        category: 'General',
+        noticeStatus: 'none',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+    const raw =
+      'Seized 5kg paneer from Shri Ganesh Dairy & Sweets, PAN ABCDE1234F, FSSAI 1152 4001 0004 12, phone +919822011223.';
+    const { maskedText, replacements } = maskSensitiveText(raw, shopsWithShortName);
+    expect(maskedText).toContain('paneer');
+    expect(maskedText).not.toContain('9822011223');
+    expect(maskedText).not.toContain('1152 4001 0004 12');
+    expect(maskedText).not.toContain('ABCDE1234F');
+    expect(unmaskSensitiveText(maskedText, replacements)).toBe(raw);
+  });
+
+  it('never merges distinct 14-digit FSSAI shops while preserving truncated OCR license deduplication', () => {
+    const distinctShops: FboShop[] = [
+      {
+        id: 'a',
+        shopName: 'Balaji',
+        ownerName: '',
+        fssaiNo: '11521003000111',
+        phone: '',
+        address: 'Road 1',
+        wardArea: 'Zone 1',
+        category: 'General',
+        noticeStatus: 'none',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'b',
+        shopName: 'Balaji Dairy',
+        ownerName: '',
+        fssaiNo: '11521003000222',
+        phone: '',
+        address: 'Road 2',
+        wardArea: 'Zone 2',
+        category: 'General',
+        noticeStatus: 'none',
+        createdAt: 2,
+        updatedAt: 2,
+      },
+      {
+        id: 'c',
+        shopName: 'Patil Mart',
+        ownerName: '',
+        fssaiNo: '11521003000999',
+        phone: '',
+        address: 'Road 3',
+        wardArea: 'Zone 3',
+        category: 'General',
+        noticeStatus: 'none',
+        createdAt: 3,
+        updatedAt: 3,
+      },
+      {
+        id: 'd',
+        shopName: 'Patil Mart Duplicate OCR',
+        ownerName: '',
+        fssaiNo: '1521003000999',
+        phone: '',
+        address: 'Road 3',
+        wardArea: 'Zone 3',
+        category: 'General',
+        noticeStatus: 'none',
+        createdAt: 4,
+        updatedAt: 4,
+      },
+    ];
+
+    const clusters = findDuplicateShopClusters(distinctShops);
+    expect(clusters).toHaveLength(1);
+    expect(clusters[0].map((s) => s.id).sort()).toEqual(['c', 'd']);
+  });
+
+  it('rejects malformed backup encoding cleanly and round-trips signed session tokens', async () => {
+    const badEnvelope = JSON.stringify({
+      format: 'FSO_ENCRYPTED_BACKUP_V1',
+      kdf: 'PBKDF2-SHA256',
+      iterations: 999999999,
+      saltB64: '!!!not-base64!!!',
+      ivB64: 'AAAA',
+      dataB64: 'AAAA',
+    });
+    await expect(decryptBytesWithPassword(badEnvelope, 'pass1234')).rejects.toThrow(BackupPasswordError);
+
+    const token = await createSessionToken('fso');
+    const ok = await verifySessionToken(token);
+    expect(ok).toEqual({ valid: true, userId: 'fso' });
+    const tampered = await verifySessionToken(`${token.slice(0, -2)}xx`);
+    expect(tampered.valid).toBe(false);
   });
 });

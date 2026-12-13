@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Check, Copy, Download, Share2, Smartphone, X } from 'lucide-react';
+import ModalPortal from '@/components/ui/ModalPortal';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -47,15 +47,6 @@ export default function InstallAppTrigger({
       window.removeEventListener('appinstalled', onInstalled);
     };
   }, []);
-
-  useEffect(() => {
-    if (!modalOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setModalOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modalOpen]);
 
   async function handleInstallClick() {
     if (deferredPrompt) {
@@ -123,90 +114,87 @@ export default function InstallAppTrigger({
         </button>
       )}
 
-      {modalOpen &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setModalOpen(false);
-            }}
-          >
-            <div className="w-full sm:max-w-md bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3.5 shadow-xl max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain">
-              <div className="flex items-center justify-between border-b border-line-subtle pb-2.5">
-                <div className="flex items-center gap-2">
-                  <div className="h-8 w-8 rounded-xl bg-brand-soft text-brand-ink flex items-center justify-center">
-                    <Smartphone className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-ink">Install FSO App on Mobile</h3>
-                    <p className="text-[11px] text-ink-muted">Works offline like a native phone app</p>
-                  </div>
+      {modalOpen && (
+        <ModalPortal
+          onClose={() => setModalOpen(false)}
+          zIndexClass="z-50"
+          alignClass="items-end sm:items-center justify-center p-0 sm:p-4"
+          ariaLabel="Install FSO App on Mobile"
+        >
+          <div className="w-full sm:max-w-md bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3.5 shadow-xl max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain">
+            <div className="flex items-center justify-between border-b border-line-subtle pb-2.5">
+              <div className="flex items-center gap-2">
+                <div className="h-8 w-8 rounded-xl bg-brand-soft text-brand-ink flex items-center justify-center">
+                  <Smartphone className="w-4 h-4" />
                 </div>
-                <button
-                  type="button"
-                  aria-label="Close install modal"
-                  onClick={() => setModalOpen(false)}
-                  className="p-1.5 rounded-lg text-ink-muted hover:bg-surface-muted cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div>
+                  <h3 className="text-sm font-bold text-ink">Install FSO App on Mobile</h3>
+                  <p className="text-[11px] text-ink-muted">Works offline like a native phone app</p>
+                </div>
               </div>
-
-              {deferredPrompt ? (
-                <button
-                  type="button"
-                  onClick={handleInstallClick}
-                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover cursor-pointer"
-                >
-                  <Download className="w-4 h-4" />
-                  Install Now (1-Tap)
-                </button>
-              ) : isIos ? (
-                <div className="p-3 rounded-xl bg-surface-muted border border-line-subtle text-xs text-ink-secondary space-y-1.5">
-                  <div className="font-bold text-ink">iPhone / iPad Safari Steps:</div>
-                  <div>1. Tap the <strong>Share</strong> icon (square with upward arrow) at the bottom of Safari.</div>
-                  <div>2. Scroll down and tap <strong>Add to Home Screen</strong>.</div>
-                </div>
-              ) : (
-                <div className="p-3 rounded-xl bg-surface-muted border border-line-subtle text-xs text-ink-secondary space-y-1.5">
-                  <div className="font-bold text-ink">Android Chrome / Desktop Steps:</div>
-                  <div>1. Open this app link in <strong>Google Chrome</strong> (or Edge).</div>
-                  <div>2. Tap the <strong>⋮ menu</strong> (top-right) and select <strong>Install app</strong> / <strong>Add to Home screen</strong>.</div>
-                </div>
-              )}
-
-              <div className="p-3 rounded-xl bg-surface-muted border border-line-subtle space-y-2 text-xs">
-                <div className="font-semibold text-ink">Send App Link to Her Mobile:</div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    value={typeof window !== 'undefined' ? window.location.origin : ''}
-                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-[11px] font-mono text-ink-secondary"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleCopyAppLink}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-line bg-surface font-semibold text-ink cursor-pointer shrink-0"
-                  >
-                    {copiedLink ? <Check className="w-3.5 h-3.5 text-success-solid" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copiedLink ? 'Copied' : 'Copy'}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleShareAppLink}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover cursor-pointer"
-                >
-                  <Share2 className="w-3.5 h-3.5" />
-                  Share App Installation Link (WhatsApp)
-                </button>
-              </div>
+              <button
+                type="button"
+                aria-label="Close install modal"
+                onClick={() => setModalOpen(false)}
+                className="p-1.5 rounded-lg text-ink-muted hover:bg-surface-muted cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-          </div>,
-          document.body
-        )}
+
+            {deferredPrompt ? (
+              <button
+                type="button"
+                onClick={handleInstallClick}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                Install Now (1-Tap)
+              </button>
+            ) : isIos ? (
+              <div className="p-3 rounded-xl bg-surface-muted border border-line-subtle text-xs text-ink-secondary space-y-1.5">
+                <div className="font-bold text-ink">iPhone / iPad Safari Steps:</div>
+                <div>1. Tap the <strong>Share</strong> icon (square with upward arrow) at the bottom of Safari.</div>
+                <div>2. Scroll down and tap <strong>Add to Home Screen</strong>.</div>
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-surface-muted border border-line-subtle text-xs text-ink-secondary space-y-1.5">
+                <div className="font-bold text-ink">Android Chrome / Desktop Steps:</div>
+                <div>1. Open this app link in <strong>Google Chrome</strong> (or Edge).</div>
+                <div>2. Tap the <strong>⋮ menu</strong> (top-right) and select <strong>Install app</strong> / <strong>Add to Home screen</strong>.</div>
+              </div>
+            )}
+
+            <div className="p-3 rounded-xl bg-surface-muted border border-line-subtle space-y-2 text-xs">
+              <div className="font-semibold text-ink">Send App Link to Her Mobile:</div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={typeof window !== 'undefined' ? window.location.origin : ''}
+                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-line bg-surface text-[11px] font-mono text-ink-secondary"
+                />
+                <button
+                  type="button"
+                  onClick={handleCopyAppLink}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-line bg-surface font-semibold text-ink cursor-pointer shrink-0"
+                >
+                  {copiedLink ? <Check className="w-3.5 h-3.5 text-success-solid" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedLink ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handleShareAppLink}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                Share App Installation Link (WhatsApp)
+              </button>
+            </div>
+          </div>
+        </ModalPortal>
+      )}
     </>
   );
 }

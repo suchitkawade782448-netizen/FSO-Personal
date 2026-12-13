@@ -1,7 +1,98 @@
-import { addDaysISO, db, todayISO, uid } from './db';
-import { findMatchingShop } from './fileExtractor';
+import { addDaysISO, db, daysDiffFromToday, ensureDefaultProfile, todayISO, uid } from './db';
+import { findMatchingShop, normalizeShopKey } from './fileExtractor';
+import { buildCanonicalFromEntities, computeBusinessContentHash } from './importEngine/normalizer';
+import { resolveImprovementBusinessKey } from './importEngine/keyResolver';
+import type { RecordChangeHistoryEntry, RegisterRecordEntity } from './importEngine/types';
 import type { ParsedImprovementRegisterResult, RegisterStage } from './registerParser';
+import { sanitizeFssaiInput } from './validation';
 import type { DocCategory, FboShop, InspectionRecord, ShopNoticeStatus } from './types';
+
+async function syncManualInspectionLedger(params: {
+  ins: InspectionRecord;
+  shop?: FboShop;
+  changedBy?: string;
+  now: number;
+}): Promise<void> {
+  const { ins, shop, now } = params;
+  const canonical = buildCanonicalFromEntities(ins, shop);
+  const resolved = resolveImprovementBusinessKey({
+    explicitRef: ins.foscorisRefId || ins.noticeRefNo,
+    canonical,
+  });
+  const businessKey = ins.businessKey || resolved.businessKey;
+  if (!businessKey) return;
+
+  const existingByEntity = await db.registerRecords
+    .where('entityId')
+    .equals(ins.id)
+    .first();
+  const existingByKey = !existingByEntity
+    ? await db.registerRecords.where('[registerType+businessKey]').equals(['improvement_register', businessKey]).first()
+    : undefined;
+  const prev = existingByEntity || existingByKey;
+  const nextHash = computeBusinessContentHash(canonical);
+  const nextVersion = (prev?.version || ins.version || 0) + 1;
+
+  if (prev && prev.contentHash === nextHash && ins.businessKey === prev.businessKey && ins.version === prev.version) {
+    return;
+  }
+
+  const nextReg: RegisterRecordEntity = {
+    id: prev?.id || `reg_${ins.id}`,
+    registerType: 'improvement_register',
+    businessKey: prev?.businessKey || businessKey,
+    keyTier: prev?.keyTier || resolved.keyTier,
+    entityTable: 'inspections',
+    entityId: ins.id,
+    shopId: ins.shopId,
+    businessData: canonical,
+    contentHash: nextHash,
+    version: nextVersion,
+    lastImportBatchId: prev?.lastImportBatchId || ins.lastImportBatchId,
+    createdAt: prev?.createdAt || ins.createdAt,
+    updatedAt: now,
+  };
+  await db.registerRecords.put(nextReg);
+  await db.inspections.update(ins.id, {
+    registerType: 'improvement_register',
+    businessKey: nextReg.businessKey,
+    contentHash: nextHash,
+    version: nextVersion,
+  });
+
+  if (prev && prev.contentHash !== nextHash) {
+    const historyEntry: RecordChangeHistoryEntry = {
+      id: uid('hist'),
+      registerType: 'improvement_register',
+      businessKey: nextReg.businessKey,
+      entityId: ins.id,
+      importBatchId: 'manual_edit',
+      action: 'MANUAL_EDIT',
+      oldValues: prev.businessData
+        ? {
+            shopName: prev.businessData.shopName,
+            inspectionDateIso: prev.businessData.inspectionDateIso,
+            fsoName: prev.businessData.fsoName,
+            closedOnFoscos: prev.businessData.closedOnFoscos ? 'Closed' : 'Open',
+            finalRemark: prev.businessData.finalRemark,
+          }
+        : {},
+      newValues: {
+        shopName: canonical.shopName,
+        inspectionDateIso: canonical.inspectionDateIso,
+        fsoName: canonical.fsoName,
+        closedOnFoscos: canonical.closedOnFoscos ? 'Closed' : 'Open',
+        finalRemark: canonical.finalRemark,
+      },
+      changedFields: ['manual_edit'],
+      previousContentHash: prev.contentHash,
+      newContentHash: nextHash,
+      changedBy: params.changedBy || canonical.fsoName || 'Officer',
+      changedAt: now,
+    };
+    await db.recordChangeHistory.put(historyEntry);
+  }
+}
 
 export interface RegisterImportSummary {
   totalRows: number;
@@ -118,6 +209,74 @@ function stageToShopNoticeStatus(stage: RegisterStage): ShopNoticeStatus {
     case 'notice_pending':
       return 'notice_sent';
   }
+}
+
+export async function recomputeShopStatusFromInspections(shopId: string): Promise<void> {
+  const shop = await db.shops.get(shopId);
+  if (!shop) return;
+  const remaining = await db.inspections.where('shopId').equals(shopId).toArray();
+  const now = Date.now();
+  if (remaining.length === 0) {
+    await db.shops.update(shopId, {
+      noticeStatus: 'none',
+      lastInspectedDate: undefined,
+      updatedAt: now,
+    });
+    return;
+  }
+
+  let hasEscalated = false;
+  let hasAnswers = false;
+  let hasOverdueNotice = false;
+  let hasWaitingNotice = false;
+  let hasClosed = false;
+  let latestDate = '';
+
+  for (const ins of remaining) {
+    const insDate =
+      ins.reinspectionCompletedDate ||
+      ins.answersReceivedDate ||
+      ins.noticeOnlineDate ||
+      ins.noticeOfflineDate ||
+      ins.visitDate ||
+      '';
+    if (insDate && (!latestDate || insDate > latestDate)) {
+      latestDate = insDate;
+    }
+
+    if (ins.reinspectionResult === 'escalated_do') {
+      hasEscalated = true;
+      continue;
+    }
+    const stage = computeCombinedStage(ins);
+    if (stage === 'reply_received_reinspection_due' || stage === 'followup_done_pending_close') {
+      hasAnswers = true;
+    } else if (stage === 'notice_issued_waiting_reply' || stage === 'notice_pending') {
+      const diff = daysDiffFromToday(ins.noticeDueDate);
+      if (diff !== null && diff < 0) hasOverdueNotice = true;
+      else hasWaitingNotice = true;
+    } else if (stage === 'completed_closed') {
+      hasClosed = true;
+    }
+  }
+
+  const nextStatus: ShopNoticeStatus = hasEscalated
+    ? 'escalated'
+    : hasAnswers
+      ? 'answers_received'
+      : hasOverdueNotice
+        ? 'overdue'
+        : hasWaitingNotice
+          ? 'notice_sent'
+          : hasClosed
+            ? 'closed'
+            : 'none';
+
+  await db.shops.update(shopId, {
+    noticeStatus: nextStatus,
+    lastInspectedDate: latestDate || undefined,
+    updatedAt: now,
+  });
 }
 
 export async function importImprovementRegisterToDb(
@@ -553,10 +712,11 @@ export function collectKnownOfficerNames(
 export async function saveActiveRegisterOfficer(officerName: string): Promise<void> {
   const clean = officerName.trim();
   if (!clean) return;
-  const existing = await db.profile.get('default');
-  await db.profile.update('default', {
+  const base = await ensureDefaultProfile();
+  await db.profile.put({
+    ...base,
     registerFsoName: clean,
-    name: existing?.name || clean,
+    name: base.name || clean,
     updatedAt: Date.now(),
   });
 }
@@ -618,7 +778,7 @@ export async function updateRegisterCycleStatus(
     next.noticeOfflineDate ||
     next.visitDate;
 
-  await db.transaction('rw', [db.inspections, db.shops], async () => {
+  await db.transaction('rw', [db.inspections, db.shops, db.registerRecords, db.recordChangeHistory], async () => {
     await db.inspections.put(next);
     const shop = await db.shops.get(existing.shopId);
     await db.shops.update(existing.shopId, {
@@ -629,6 +789,7 @@ export async function updateRegisterCycleStatus(
           : shop.lastInspectedDate,
       updatedAt: now,
     });
+    await syncManualInspectionLedger({ ins: next, shop, changedBy: profile?.name, now });
   });
 }
 
@@ -769,9 +930,16 @@ export async function updateCustomRegisterCell(
   } else {
     delete nextExtra[key];
   }
-  await db.inspections.update(inspectionId, {
+  const now = Date.now();
+  const updated: InspectionRecord = {
+    ...existing,
     extraFields: nextExtra,
-    updatedAt: Date.now(),
+    updatedAt: now,
+  };
+  await db.transaction('rw', [db.inspections, db.shops, db.registerRecords, db.recordChangeHistory], async () => {
+    await db.inspections.put(updated);
+    const shop = await db.shops.get(existing.shopId);
+    await syncManualInspectionLedger({ ins: updated, shop, now });
   });
 }
 
@@ -781,19 +949,37 @@ export async function saveFullRegisterEntry(input: FullRegisterEntryInput): Prom
   const noticeDays = profile?.defaultNoticeDays || 14;
   const reinspectDays = profile?.defaultReinspectDays || 5;
   const cleanName = input.shopName.trim() || 'Unnamed Establishment';
-  const cleanLic = input.fssaiNo.replace(/\s+/g, '');
-  const cleanAssignee = input.assigneeName.trim();
+  const cleanLic = sanitizeFssaiInput(input.fssaiNo);
+  const cleanAssignee = cleanOfficerOrEmpty(input.assigneeName);
+  const isEditing = Boolean(input.inspectionId);
 
   let savedShopId = input.shopId || '';
   let savedInspectionId = input.inspectionId || '';
 
-  await db.transaction('rw', [db.shops, db.inspections], async () => {
+  await db.transaction('rw', [db.shops, db.inspections, db.registerRecords, db.recordChangeHistory], async () => {
     const existingIns = savedInspectionId ? await db.inspections.get(savedInspectionId) : undefined;
     if (existingIns && !savedShopId) savedShopId = existingIns.shopId;
 
     let shop = savedShopId ? await db.shops.get(savedShopId) : undefined;
     if (!shop && cleanLic) {
       shop = (await db.shops.where('fssaiNo').equals(cleanLic).first()) || undefined;
+    }
+    if (!shop) {
+      const cleanNameKey = normalizeShopKey(cleanName);
+      if (cleanNameKey.length >= 4) {
+        const areaLower = input.wardArea.trim().toLowerCase();
+        const candidates = await db.shops.toArray();
+        shop = candidates.find((s) => {
+          const sKey = normalizeShopKey(s.shopName);
+          if (sKey !== cleanNameKey) return false;
+          const sLic = sanitizeFssaiInput(s.fssaiNo);
+          if (cleanLic.length === 14 && sLic.length === 14 && sLic !== cleanLic) return false;
+          if (areaLower && s.wardArea.trim() && s.wardArea.trim().toLowerCase() !== areaLower && !cleanLic) {
+            return false;
+          }
+          return true;
+        });
+      }
     }
 
     const noticeBase = input.noticeOfflineDate || input.noticeOnlineDate;
@@ -817,16 +1003,21 @@ export async function saveFullRegisterEntry(input: FullRegisterEntryInput): Prom
       outcome: 'notice_sec32',
       source: existingIns?.source === 'excel_register' ? 'combined' : existingIns?.source || 'manual',
       registerSrNo: input.registerSrNo?.trim() || existingIns?.registerSrNo,
-      assignedFsoName: existingIns?.assignedFsoName || cleanAssignee || undefined,
+      assignedFsoName:
+        isEditing && !cleanAssignee
+          ? undefined
+          : existingIns?.assignedFsoName || cleanAssignee || undefined,
       taggedToFsoName:
-        cleanAssignee &&
-        existingIns?.assignedFsoName &&
-        normalizeOfficerKey(cleanAssignee) !== normalizeOfficerKey(existingIns.assignedFsoName)
-          ? cleanAssignee
-          : existingIns?.taggedToFsoName && cleanAssignee
+        isEditing && !cleanAssignee
+          ? undefined
+          : cleanAssignee &&
+              existingIns?.assignedFsoName &&
+              normalizeOfficerKey(cleanAssignee) !== normalizeOfficerKey(existingIns.assignedFsoName)
             ? cleanAssignee
-            : existingIns?.taggedToFsoName,
-      taggedAt: cleanAssignee ? now : existingIns?.taggedAt,
+            : existingIns?.taggedToFsoName && cleanAssignee
+              ? cleanAssignee
+              : existingIns?.taggedToFsoName,
+      taggedAt: isEditing && !cleanAssignee ? undefined : cleanAssignee ? now : existingIns?.taggedAt,
       noticeOfflineDate: input.noticeOfflineDate || undefined,
       noticeOnlineDate: input.noticeOnlineDate || undefined,
       noticeDueDate,
@@ -920,13 +1111,18 @@ export async function saveFullRegisterEntry(input: FullRegisterEntryInput): Prom
           !shop.lastInspectedDate || latestDate >= shop.lastInspectedDate
             ? latestDate
             : shop.lastInspectedDate,
-        assignedFsoName: shop.assignedFsoName || cleanAssignee || undefined,
+        assignedFsoName:
+          isEditing && !cleanAssignee
+            ? undefined
+            : shop.assignedFsoName || cleanAssignee || undefined,
         taggedToFsoName:
-          cleanAssignee &&
-          shop.assignedFsoName &&
-          normalizeOfficerKey(cleanAssignee) !== normalizeOfficerKey(shop.assignedFsoName)
-            ? cleanAssignee
-            : cleanAssignee || shop.taggedToFsoName,
+          isEditing && !cleanAssignee
+            ? undefined
+            : cleanAssignee &&
+                shop.assignedFsoName &&
+                normalizeOfficerKey(cleanAssignee) !== normalizeOfficerKey(shop.assignedFsoName)
+              ? cleanAssignee
+              : cleanAssignee || shop.taggedToFsoName,
         updatedAt: now,
       });
     }
@@ -934,6 +1130,13 @@ export async function saveFullRegisterEntry(input: FullRegisterEntryInput): Prom
     tempIns.shopId = savedShopId;
     await db.inspections.put(tempIns);
     savedInspectionId = tempIns.id;
+    const savedShop = await db.shops.get(savedShopId);
+    await syncManualInspectionLedger({
+      ins: tempIns,
+      shop: savedShop,
+      changedBy: profile?.name || cleanAssignee,
+      now,
+    });
   });
 
   return { shopId: savedShopId, inspectionId: savedInspectionId };

@@ -3,7 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from 'react';
 import type { AgentActionLink } from '@/lib/aiAgent';
 import { todayISO } from '@/lib/db';
-import type { DocBuilderInput, DocTemplateType } from '@/lib/docxEngine';
+import type { DocBuilderInput, DocTemplateType } from '@/lib/docPreviewModel';
 import type { LegalCaseRecord, SampleType } from '@/lib/types';
 
 export interface AgentChatTurn {
@@ -89,6 +89,9 @@ export interface WorkspaceDrafts {
     guideMode: 'samples' | 'penalties';
     guideSearch: string;
     clientIdDraft: string | null;
+    registerOfficer: string;
+    registerStage: string;
+    registerSearch: string;
   };
 }
 
@@ -185,6 +188,9 @@ export function createInitialWorkspaceDrafts(): WorkspaceDrafts {
       guideMode: 'samples',
       guideSearch: '',
       clientIdDraft: null,
+      registerOfficer: 'my',
+      registerStage: 'all_pending',
+      registerSearch: '',
     },
   };
 }
@@ -199,6 +205,7 @@ function notifyListeners() {
 }
 
 let persistTimer: number | null = null;
+let idlePersistHandle: number | null = null;
 
 function writeSessionNow(next: WorkspaceDrafts) {
   if (typeof window === 'undefined') return;
@@ -214,15 +221,36 @@ function persistToSession(next: WorkspaceDrafts) {
   if (persistTimer !== null) {
     window.clearTimeout(persistTimer);
   }
+  if (idlePersistHandle !== null) {
+    const cancelIdle = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+    cancelIdle?.(idlePersistHandle);
+    idlePersistHandle = null;
+  }
   persistTimer = window.setTimeout(() => {
     persistTimer = null;
-    writeSessionNow(storeState);
+    const reqIdle = (window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    }).requestIdleCallback;
+    if (typeof reqIdle === 'function') {
+      idlePersistHandle = reqIdle(() => {
+        idlePersistHandle = null;
+        writeSessionNow(storeState);
+      }, { timeout: 600 });
+    } else {
+      writeSessionNow(storeState);
+    }
   }, 350);
   void next;
 }
 
 function flushSessionDrafts() {
-  if (persistTimer !== null && typeof window !== 'undefined') {
+  if (typeof window === 'undefined') return;
+  if (idlePersistHandle !== null) {
+    const cancelIdle = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+    cancelIdle?.(idlePersistHandle);
+    idlePersistHandle = null;
+  }
+  if (persistTimer !== null) {
     window.clearTimeout(persistTimer);
     persistTimer = null;
     writeSessionNow(storeState);

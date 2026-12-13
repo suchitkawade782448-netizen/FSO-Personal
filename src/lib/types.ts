@@ -94,6 +94,9 @@ export interface FboShop {
   tagNote?: string;
   tags?: string[];
   extraFields?: Record<string, string>;
+  businessKey?: string;
+  version?: number;
+  lastImportBatchId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -127,6 +130,8 @@ export interface StoredFile {
   blob: Blob;
   createdAt: number;
 }
+
+export type StoredFileMeta = Omit<StoredFile, 'blob'> & { blob?: Blob };
 
 export type InspectionSource = 'manual' | 'pdf_upload' | 'excel_register' | 'combined';
 
@@ -169,6 +174,11 @@ export interface InspectionRecord {
   closedOnFoscos?: boolean;
   dataQualityNote?: string;
   extraFields?: Record<string, string>;
+  businessKey?: string;
+  registerType?: 'improvement_register' | 'inspection_register' | 'licence_register' | 'notice_register' | 'sample_register';
+  contentHash?: string;
+  version?: number;
+  lastImportBatchId?: string;
   createdAt: number;
   updatedAt: number;
 }

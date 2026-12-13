@@ -24,7 +24,8 @@ interface TelegramUpdateItem {
 export async function POST(req: Request) {
   try {
     const body = (await req.json().catch(() => ({}))) as { botToken?: string };
-    const token = (body.botToken || process.env.TELEGRAM_BOT_TOKEN || '').trim();
+    const provided = (body.botToken || '').trim();
+    const token = provided || (process.env.TELEGRAM_BOT_TOKEN || '').trim();
 
     if (!token) {
       return NextResponse.json(
@@ -33,7 +34,14 @@ export async function POST(req: Request) {
       );
     }
 
-    const resp = await fetch(`https://api.telegram.org/bot${token}/getUpdates?limit=10`, {
+    if (!/^\d{5,16}:[A-Za-z0-9_-]{30,80}$/.test(token)) {
+      return NextResponse.json(
+        { ok: false, error: 'Invalid Telegram Bot Token format.' },
+        { status: 400 }
+      );
+    }
+
+    const resp = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/getUpdates?limit=10`, {
       method: 'GET',
       cache: 'no-store',
     });

@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
-import { formatDisplayDate } from './db';
-import type { FboShop, InspectionRecord, StoredFile } from './types';
+import { formatDisplayDate, getFileBlob } from './db';
+import type { FboShop, InspectionRecord, StoredFile, StoredFileMeta } from './types';
 
 export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -65,7 +65,7 @@ function folderForCategory(category: StoredFile['docCategory']): string {
 
 export async function exportShopCaseZip(
   shop: FboShop,
-  files: StoredFile[],
+  files: StoredFileMeta[],
   inspections: InspectionRecord[]
 ): Promise<void> {
   const zip = new JSZip();
@@ -101,13 +101,15 @@ export async function exportShopCaseZip(
 
   const seenNames = new Set<string>();
   for (const f of files) {
+    const fileBlob = f.blob || (await getFileBlob(f.id));
+    if (!fileBlob) continue;
     const folder = folderForCategory(f.docCategory);
     let path = `${folder}/${sanitizeFileName(f.fileName)}`;
     if (seenNames.has(path)) {
       path = `${folder}/${f.createdAt}_${sanitizeFileName(f.fileName)}`;
     }
     seenNames.add(path);
-    zip.file(path, f.blob);
+    zip.file(path, fileBlob);
   }
 
   const outBlob = await zip.generateAsync({ type: 'blob' });

@@ -9,7 +9,7 @@ import { useFsoData } from '@/context/FsoDataContext';
 import { useWorkspaceSection } from '@/context/WorkspaceContext';
 import { formatDisplayDate, todayISO } from '@/lib/db';
 import { exportChargeHandoverWorkbook, exportMonthlyMisWorkbook } from '@/lib/excelEngine';
-import type { DocCategory, StoredFile } from '@/lib/types';
+import type { DocCategory, StoredFileMeta } from '@/lib/types';
 
 const InspectionStatusDonut = dynamic(
   () => import('@/components/analytics/FsoCharts').then((m) => m.InspectionStatusDonut),
@@ -52,7 +52,7 @@ export default function MisAndChartsTab({
   onOpenRegisterModal,
 }: {
   onStatusMsg: (msg: string | null) => void;
-  onPreviewFile: (file: StoredFile) => void;
+  onPreviewFile: (file: StoredFileMeta) => void;
   onOpenRegisterModal?: () => void;
 }) {
   const router = useRouter();
@@ -156,7 +156,7 @@ export default function MisAndChartsTab({
 
   return (
     <div className="space-y-4">
-      <div className="no-print sticky top-[95px] z-10 lg:static bg-canvas/95 backdrop-blur-md -mx-3 px-3 pt-1 pb-1.5 border-b border-line-subtle/50 lg:bg-transparent lg:backdrop-blur-none lg:mx-0 lg:px-0 lg:pt-0 lg:pb-0 lg:border-b-0">
+      <div className="no-print sticky top-[95px] z-10 lg:static bg-canvas -mx-3 px-3 pt-1 pb-1.5 border-b border-line-subtle/50 lg:bg-transparent lg:mx-0 lg:px-0 lg:pt-0 lg:pb-0 lg:border-b-0">
         <section className="fso-card bg-surface rounded-2xl border border-line-subtle p-2.5 sm:p-4 space-y-2 sm:space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 flex-1">

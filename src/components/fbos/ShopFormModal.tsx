@@ -4,6 +4,7 @@ import React from 'react';
 import { X } from 'lucide-react';
 import ModalPortal from '@/components/ui/ModalPortal';
 import type { WorkspaceDrafts } from '@/context/WorkspaceContext';
+import { sanitizeFssaiInput, sanitizePhoneInput } from '@/lib/validation';
 
 type ShopFormState = WorkspaceDrafts['fbos']['newShop'];
 
@@ -12,6 +13,7 @@ interface ShopFormModalProps {
   newShop: ShopFormState;
   shopAssigneeDraft: string;
   knownOfficers: string[];
+  formError?: string | null;
   onChangeNewShop: (next: ShopFormState) => void;
   onChangeAssignee: (val: string) => void;
   onSubmit: (e: React.FormEvent) => void;
@@ -23,6 +25,7 @@ export default function ShopFormModal({
   newShop,
   shopAssigneeDraft,
   knownOfficers,
+  formError,
   onChangeNewShop,
   onChangeAssignee,
   onSubmit,
@@ -58,8 +61,10 @@ export default function ShopFormModal({
             <span className="font-semibold text-ink-secondary">14-Digit FSSAI License / Reg No.</span>
             <input
               type="text"
+              inputMode="numeric"
+              maxLength={14}
               value={newShop.fssaiNo}
-              onChange={(e) => onChangeNewShop({ ...newShop, fssaiNo: e.target.value })}
+              onChange={(e) => onChangeNewShop({ ...newShop, fssaiNo: sanitizeFssaiInput(e.target.value) })}
               placeholder="e.g., 11524001000123"
               className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
             />
@@ -86,9 +91,12 @@ export default function ShopFormModal({
           <label className="space-y-1">
             <span className="font-semibold text-ink-secondary">Phone</span>
             <input
-              type="text"
+              type="tel"
+              inputMode="tel"
+              maxLength={13}
               value={newShop.phone}
-              onChange={(e) => onChangeNewShop({ ...newShop, phone: e.target.value })}
+              onChange={(e) => onChangeNewShop({ ...newShop, phone: sanitizePhoneInput(e.target.value) })}
+              placeholder="e.g., 9876543210"
               className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
             />
           </label>
@@ -118,6 +126,11 @@ export default function ShopFormModal({
             />
           </label>
         </div>
+        {formError && (
+          <div role="alert" className="p-2.5 rounded-xl bg-danger-bg border border-danger-border text-xs text-danger-ink">
+            {formError}
+          </div>
+        )}
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} className="px-3.5 py-2 rounded-lg text-xs border border-line text-ink-secondary cursor-pointer">
             Cancel

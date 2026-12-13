@@ -60,6 +60,7 @@ export default function DriveAndBackupTab({
   const [pendingRestoreFile, setPendingRestoreFile] = useState<File | null>(null);
   const [backupPassword, setBackupPassword] = useState('');
   const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [restoreMode, setRestoreMode] = useState<'merge' | 'replace'>('merge');
 
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const clientIdInput = clientIdDraft !== null ? clientIdDraft : driveState.clientId;
@@ -150,8 +151,10 @@ export default function DriveAndBackupTab({
     setRestoring(true);
     onStatusMsg(null);
     try {
-      const res = await restoreFullMobileBackup(file);
-      onStatusMsg(`Restored ${res.shops} shops, ${res.files} files, and ${res.inspections} inspection records!`);
+      const res = await restoreFullMobileBackup(file, undefined, { mode: restoreMode });
+      onStatusMsg(
+        `Restored ${res.shops} shops, ${res.files} files, and ${res.inspections} inspection records (${restoreMode === 'replace' ? 'clean replace' : 'merged'})!`
+      );
     } catch (err) {
       if (err instanceof BackupPasswordError) {
         setPendingRestoreFile(file);
@@ -196,12 +199,12 @@ export default function DriveAndBackupTab({
     if (passwordModalMode === 'restore' && pendingRestoreFile) {
       setRestoring(true);
       try {
-        const res = await restoreFullMobileBackup(pendingRestoreFile, backupPassword);
+        const res = await restoreFullMobileBackup(pendingRestoreFile, backupPassword, { mode: restoreMode });
         setPasswordModalMode(null);
         setPendingRestoreFile(null);
         setBackupPassword('');
         onStatusMsg(
-          `Decrypted & restored ${res.shops} shops, ${res.files} files, and ${res.inspections} inspection records!`
+          `Decrypted & restored ${res.shops} shops, ${res.files} files, and ${res.inspections} inspection records (${restoreMode === 'replace' ? 'clean replace' : 'merged'})!`
         );
       } catch (err) {
         setPasswordError(err instanceof Error ? err.message : 'Decryption failed.');
@@ -214,7 +217,7 @@ export default function DriveAndBackupTab({
   return (
     <div className="space-y-3">
       {/* Mobile-Sticky Quick Backup & Sync Action Strip */}
-      <div className="lg:hidden sticky top-[95px] z-10 bg-canvas/95 backdrop-blur-md -mx-3 px-3 pt-1 pb-1.5 border-b border-line-subtle/50">
+      <div className="md:hidden sticky top-[95px] z-10 bg-canvas -mx-3 px-3 pt-1 pb-1.5 border-b border-line-subtle/50">
         <div className="fso-card bg-surface rounded-2xl border border-line-subtle p-2 space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-[11px]">
             <span className="font-bold text-ink truncate flex items-center gap-1.5">
@@ -553,6 +556,32 @@ export default function DriveAndBackupTab({
               <span className="hidden sm:inline">Mirror to Device / Drive Folder</span>
             </button>
           )}
+
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="font-semibold text-ink-secondary">Restore Mode:</span>
+            <button
+              type="button"
+              onClick={() => setRestoreMode('merge')}
+              className={`px-2.5 py-1 rounded-lg font-semibold border cursor-pointer ${
+                restoreMode === 'merge'
+                  ? 'bg-brand-soft text-brand-ink border-brand-border'
+                  : 'bg-surface-muted text-ink-secondary border-line-subtle'
+              }`}
+            >
+              Merge Into Existing
+            </button>
+            <button
+              type="button"
+              onClick={() => setRestoreMode('replace')}
+              className={`px-2.5 py-1 rounded-lg font-semibold border cursor-pointer ${
+                restoreMode === 'replace'
+                  ? 'bg-danger-bg text-danger-ink border-danger-border'
+                  : 'bg-surface-muted text-ink-secondary border-line-subtle'
+              }`}
+            >
+              Clean Replace (Wipe Old First)
+            </button>
+          </div>
 
           <button
             type="button"

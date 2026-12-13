@@ -87,7 +87,7 @@ function writeMeta(patch: Partial<StoredDriveMeta>): StoredDriveMeta {
 function readValidToken(): TokenSession | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = sessionStorage.getItem(TOKEN_STORAGE_KEY) || localStorage.getItem(TOKEN_STORAGE_KEY);
+    const raw = sessionStorage.getItem(TOKEN_STORAGE_KEY);
     if (!raw) return null;
     const tok = JSON.parse(raw) as TokenSession;
     if (!tok.accessToken || !tok.expiresAt || Date.now() >= tok.expiresAt - 15000) {
@@ -106,7 +106,7 @@ function saveTokenSession(accessToken: string, expiresInSec: number) {
     expiresAt: Date.now() + Math.max(60, expiresInSec) * 1000,
   };
   sessionStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(session));
-  localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(session));
+  localStorage.removeItem(TOKEN_STORAGE_KEY);
 }
 
 function clearTokenSession() {
@@ -345,7 +345,7 @@ async function ensureDriveFolder(
     }
   }
 
-  const escapedName = name.replace(/'/g, "\\'");
+  const escapedName = name.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
   const parentClause = parentId ? `'${parentId}' in parents and ` : `'root' in parents and `;
   const q = `${parentClause}name = '${escapedName}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
   const list = await driveJsonFetch<{ files?: { id: string }[] }>(

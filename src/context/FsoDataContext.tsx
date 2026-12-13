@@ -3,7 +3,13 @@
 import React, { createContext, useContext, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/lib/db';
-import { collectDueAlertsForNotification, getMobileNotifyPrefsServerSnapshot, getMobileNotifyPrefsSnapshot, subscribeMobileNotifyPrefs } from '@/lib/mobileNotifications';
+import {
+  collectDueAlertsForNotification,
+  getMobileNotifyPrefsServerSnapshot,
+  getMobileNotifyPrefsSnapshot,
+  subscribeMobileNotifyPrefs,
+} from '@/lib/mobileNotifications';
+import type { MaskedAlertScheduleItem } from '@/lib/server/alertScheduleStore';
 import { collectKnownOfficerNames } from '@/lib/registerSync';
 import type {
   CustomTemplate,
@@ -12,33 +18,34 @@ import type {
   LegalCaseRecord,
   OfficerProfile,
   SampleRecord,
-  StoredFile,
+  StoredFileMeta,
 } from '@/lib/types';
 
 export interface FsoDataContextValue {
   ready: boolean;
   profile: OfficerProfile | undefined;
   shops: FboShop[];
-  files: StoredFile[];
+  files: StoredFileMeta[];
   inspections: InspectionRecord[];
   samples: SampleRecord[];
   cases: LegalCaseRecord[];
   templates: CustomTemplate[];
   shopMap: Map<string, FboShop>;
-  filesByShop: Map<string, StoredFile[]>;
+  filesByShop: Map<string, StoredFileMeta[]>;
   inspectionsByShop: Map<string, InspectionRecord[]>;
   samplesByShop: Map<string, SampleRecord[]>;
-  inboxFiles: StoredFile[];
+  inboxFiles: StoredFileMeta[];
   myOfficerName: string;
   knownOfficers: string[];
   totalFileBytes: number;
+  dueAlerts: MaskedAlertScheduleItem[];
   dueAlertCount: number;
 }
 
 const FsoDataContext = createContext<FsoDataContextValue | null>(null);
 
 const EMPTY_SHOPS: FboShop[] = [];
-const EMPTY_FILES: StoredFile[] = [];
+const EMPTY_FILES: StoredFileMeta[] = [];
 const EMPTY_INSPECTIONS: InspectionRecord[] = [];
 const EMPTY_SAMPLES: SampleRecord[] = [];
 const EMPTY_CASES: LegalCaseRecord[] = [];
@@ -46,13 +53,20 @@ const EMPTY_TEMPLATES: CustomTemplate[] = [];
 
 /**
  * Single app-wide Dexie IndexedDB live store & index cache.
- * Keeps data warm across all tab transitions so switching routes executes
- * synchronously without redundant full-table Blob deserialization or blank flicker.
+ * Keeps data warm across all tab transitions while stripping heavy binary Blobs
+ * from global React memory so route switches stay fast across all devices.
  */
 export function FsoDataProvider({ children }: { children: React.ReactNode }) {
   const profileQuery = useLiveQuery(() => db.profile.get('default'), []);
   const shopsQuery = useLiveQuery(() => db.shops.orderBy('shopName').toArray(), []);
-  const filesQuery = useLiveQuery(() => db.files.orderBy('createdAt').reverse().toArray(), []);
+  const filesQuery = useLiveQuery(async (): Promise<StoredFileMeta[]> => {
+    const rows = await db.files.orderBy('createdAt').reverse().toArray();
+    return rows.map((row) => {
+      const { blob: _dropBlob, ...meta } = row;
+      void _dropBlob;
+      return meta;
+    });
+  }, []);
   const inspectionsQuery = useLiveQuery(() => db.inspections.orderBy('createdAt').reverse().toArray(), []);
   const samplesQuery = useLiveQuery(() => db.samples.orderBy('createdAt').reverse().toArray(), []);
   const casesQuery = useLiveQuery(() => db.cases.orderBy('createdAt').reverse().toArray(), []);
@@ -85,7 +99,7 @@ export function FsoDataProvider({ children }: { children: React.ReactNode }) {
   }, [shops]);
 
   const filesByShop = useMemo(() => {
-    const map = new Map<string, StoredFile[]>();
+    const map = new Map<string, StoredFileMeta[]>();
     for (const f of files) {
       if (!f.shopId) continue;
       let arr = map.get(f.shopId);
@@ -144,7 +158,7 @@ export function FsoDataProvider({ children }: { children: React.ReactNode }) {
     [files]
   );
 
-  const dueAlertCount = useMemo(
+  const dueAlerts = useMemo(
     () =>
       collectDueAlertsForNotification({
         shops,
@@ -153,9 +167,11 @@ export function FsoDataProvider({ children }: { children: React.ReactNode }) {
         cases,
         activeOfficerName: profileQuery?.registerFsoName,
         includeAllOfficers: notifyPrefs.includeAllZoneAlerts,
-      }).length,
+      }),
     [shops, inspections, samples, cases, profileQuery?.registerFsoName, notifyPrefs.includeAllZoneAlerts]
   );
+
+  const dueAlertCount = dueAlerts.length;
 
   const value = useMemo<FsoDataContextValue>(
     () => ({
@@ -175,6 +191,7 @@ export function FsoDataProvider({ children }: { children: React.ReactNode }) {
       myOfficerName,
       knownOfficers,
       totalFileBytes,
+      dueAlerts,
       dueAlertCount,
     }),
     [
@@ -194,6 +211,7 @@ export function FsoDataProvider({ children }: { children: React.ReactNode }) {
       myOfficerName,
       knownOfficers,
       totalFileBytes,
+      dueAlerts,
       dueAlertCount,
     ]
   );

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, RotateCcw, UserCheck, UserPlus, X } from 'lucide-react';
 import { normalizeOfficerKey, saveActiveRegisterOfficer } from '@/lib/registerSync';
@@ -15,7 +15,7 @@ interface AssigneeSelectProps {
   onRevert?: () => Promise<void> | void;
 }
 
-export default function AssigneeSelect({
+const AssigneeSelect = memo(function AssigneeSelect({
   currentAssignee,
   originalAssignee,
   myOfficerName,
@@ -308,4 +308,6 @@ export default function AssigneeSelect({
         )}
     </div>
   );
-}
+});
+
+export default AssigneeSelect;
