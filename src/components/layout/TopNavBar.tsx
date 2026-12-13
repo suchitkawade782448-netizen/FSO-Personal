@@ -1,15 +1,18 @@
 'use client';
 
-import React, { useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import {
   BellRing,
   Lock,
+  Menu,
   Moon,
   Sun,
   UserCircle2,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { NAV_ITEMS } from '@/config/navigation';
 import { animateNavIndicator } from '@/lib/gsapMotion';
@@ -70,9 +73,20 @@ export default function TopNavBar({
   onOpenProfile,
   onOpenAlerts,
 }: TopNavBarProps) {
+  const [drawerOpenPath, setDrawerOpenPath] = useState<string | null>(null);
+  const mobileDrawerOpen = drawerOpenPath === pathname;
   const navTrackRef = useRef<HTMLDivElement>(null);
   const indicatorRef = useRef<HTMLSpanElement>(null);
   const itemRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
+
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDrawerOpenPath(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileDrawerOpen]);
   const didMountIndicator = useRef(false);
 
   const stageByHref = new Map(guidance.stages.map((s) => [s.href, s]));
@@ -101,27 +115,39 @@ export default function TopNavBar({
 
   return (
     <div className="max-w-[1720px] mx-auto px-3 sm:px-5 pt-2 pb-1.5 space-y-1.5">
-      {/* Primary Top Row: Brand + Desktop Horizontal Nav + Utilities */}
+      {/* Primary Top Row: Menu Button (Mobile) + Brand + Desktop Horizontal Nav + Utilities */}
       <div className="flex items-center justify-between gap-2 min-w-0">
-        {/* Left: Compact App Brand */}
-        <Link href="/" className="flex items-center gap-2 min-w-0 shrink sm:shrink-0 group">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/icons/icon.svg"
-            alt="FSO Assistant"
-            className="h-8 w-8 rounded-xl shadow-xs group-hover:scale-105 transition-transform shrink-0"
-          />
-          <div className="min-w-0 leading-tight">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs sm:text-sm font-bold text-ink truncate max-w-[125px] sm:max-w-[160px]">
-                {profile?.name ? `${profile.name} · FSO` : 'FSO Assistant'}
-              </span>
+        <div className="flex items-center gap-2 min-w-0 shrink sm:shrink-0">
+          <button
+            type="button"
+            onClick={() => setDrawerOpenPath(pathname)}
+            aria-label="Open Navigation Menu"
+            title="Open Navigation Menu"
+            className="lg:hidden p-1.5 rounded-lg bg-surface-muted text-ink border border-line hover:opacity-85 active:scale-95 transition-transform cursor-pointer shrink-0"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+
+          {/* Left: Compact App Brand */}
+          <Link href="/" className="flex items-center gap-2 min-w-0 group">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/icons/icon.svg"
+              alt="FSO Assistant"
+              className="h-8 w-8 rounded-xl shadow-xs group-hover:scale-105 transition-transform shrink-0"
+            />
+            <div className="min-w-0 leading-tight">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs sm:text-sm font-bold text-ink truncate max-w-[115px] sm:max-w-[160px]">
+                  {profile?.name ? `${profile.name} · FSO` : 'FSO Assistant'}
+                </span>
+              </div>
+              <div className="hidden sm:block text-[10px] text-ink-muted truncate max-w-[160px]">
+                {profile?.talukaWard || profile?.district || 'Maharashtra FDA · Offline PWA'}
+              </div>
             </div>
-            <div className="hidden sm:block text-[10px] text-ink-muted truncate max-w-[160px]">
-              {profile?.talukaWard || profile?.district || 'Maharashtra FDA · Offline PWA'}
-            </div>
-          </div>
-        </Link>
+          </Link>
+        </div>
 
         {/* Center (Desktop lg+): Horizontal Primary Navigation Bar with GSAP Sliding Active Indicator */}
         <nav
@@ -261,38 +287,128 @@ export default function TopNavBar({
         </div>
       </div>
 
-      {/* Tablet / Mobile Horizontal Scrollable Navigation Rail (< lg) — No Sidebar */}
-      <nav
-        aria-label="Compact Horizontal Navigation"
-        className="lg:hidden flex items-center gap-1 p-1 rounded-xl bg-surface-muted/90 border border-line-subtle overflow-x-auto no-scrollbar min-w-0"
-      >
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = item.href === activeNavHref;
-          const stage = stageByHref.get(item.href);
-
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-all ${
-                active
-                  ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
-                  : 'text-ink-secondary hover:text-ink hover:bg-surface/70'
-              }`}
+      {/* Mobile / Tablet Slide-Over Sidebar Drawer (< lg) */}
+      {mobileDrawerOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 lg:hidden flex bg-overlay backdrop-blur-xs"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setDrawerOpenPath(null);
+            }}
+          >
+            <aside
+              aria-label="Mobile Sidebar Navigation"
+              className="w-[280px] max-w-[84vw] h-full bg-surface border-r border-line shadow-2xl flex flex-col"
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span>{item.mobileLabel}</span>
-              {stage && (
-                <span
-                  aria-hidden="true"
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${getStageDotClass(stage.state, active)}`}
-                />
-              )}
-            </Link>
-          );
-        })}
-      </nav>
+              <div className="px-4 py-3 border-b border-line-subtle flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/icons/icon.svg"
+                    alt="FSO Assistant"
+                    className="h-8 w-8 rounded-xl shadow-xs shrink-0"
+                  />
+                  <div className="min-w-0 leading-tight">
+                    <div className="text-sm font-bold text-ink truncate">
+                      {profile?.name ? `${profile.name} · FSO` : 'FSO Assistant'}
+                    </div>
+                    <div className="text-[10px] text-ink-muted truncate">
+                      {profile?.talukaWard || profile?.district || 'Maharashtra FDA · Offline PWA'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpenPath(null)}
+                  aria-label="Close Navigation Menu"
+                  className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-muted cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <nav className="flex-1 overflow-y-auto pane-scroll p-3 space-y-1.5">
+                {NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const active = item.href === activeNavHref;
+                  const stage = stageByHref.get(item.href);
+                  const showInboxBadge = item.href === '/' && inboxCount > 0;
+
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setDrawerOpenPath(null)}
+                      className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                        active
+                          ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                          : 'text-ink-secondary hover:text-ink hover:bg-surface-muted'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="truncate">{item.label}</div>
+                          <div
+                            className={`text-[10px] font-normal truncate ${
+                              active ? 'text-brand-fg/80' : 'text-ink-muted'
+                            }`}
+                          >
+                            {item.hint}
+                          </div>
+                        </div>
+                      </div>
+
+                      {showInboxBadge ? (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                            active
+                              ? 'bg-black/15 text-brand-fg'
+                              : 'bg-warning-bg text-warning-ink border border-warning-border'
+                          }`}
+                        >
+                          {inboxCount}
+                        </span>
+                      ) : stage ? (
+                        <span
+                          aria-hidden="true"
+                          className={`w-2 h-2 rounded-full shrink-0 ${getStageDotClass(stage.state, active)}`}
+                        />
+                      ) : null}
+                    </Link>
+                  );
+                })}
+              </nav>
+
+              <div className="p-3 border-t border-line-subtle grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpenPath(null);
+                    onOpenAlerts();
+                  }}
+                  className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-surface-muted text-ink border border-line-subtle cursor-pointer"
+                >
+                  <BellRing className="w-3.5 h-3.5 text-warning-ink" />
+                  <span>Alerts{dueAlertCount > 0 ? ` (${dueAlertCount})` : ''}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpenPath(null);
+                    onOpenProfile();
+                  }}
+                  className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-surface-muted text-ink border border-line-subtle cursor-pointer"
+                >
+                  <UserCircle2 className="w-3.5 h-3.5 text-brand" />
+                  <span>{profile?.name ? 'Profile' : 'Setup'}</span>
+                </button>
+              </div>
+            </aside>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
