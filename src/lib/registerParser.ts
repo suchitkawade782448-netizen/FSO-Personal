@@ -494,7 +494,12 @@ function findHeaderColMap(headerRow: string[]): Record<string, number> | null {
     firmAndAddress: colFirm,
     licenceNo: colLic,
     noticeOffline: find('improvementnoticedateoffline', 'noticedateoffline'),
-    noticeOnline: find('improvementnoticonlineuploaddate', 'noticeonlineuploaddate', 'onlineuploaddate'),
+    noticeOnline: find(
+      'improvementnoticeonlineuploaddate',
+      'improvementnoticonlineuploaddate',
+      'noticeonlineuploaddate',
+      'onlineuploaddate'
+    ),
     replySubmitted: find('replysubmittedbyfbodate', 'replysubmitted', 'fboreply'),
     followupDate: find('followupspectiondate', 'followupinspectiondate', 'followupdate'),
     followupRec: find('reccommndationafterfollowup', 'recommendationafterfollowup', 'afterfollowup'),

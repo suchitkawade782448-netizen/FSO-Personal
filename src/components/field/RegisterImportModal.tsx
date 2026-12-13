@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, UserCheck, X } from 'lucide-react';
 import { db, uid } from '@/lib/db';
-import { buildWorkbookBlobFromRows } from '@/lib/excelEngine';
+import { buildWorkbookBlobFromRows, OFFICIAL_REGISTER_HEADERS } from '@/lib/excelEngine';
 import type { ParsedImprovementRegisterResult } from '@/lib/registerParser';
 import { importImprovementRegisterToDb, type RegisterImportSummary } from '@/lib/registerSync';
 import ModalPortal from '@/components/ui/ModalPortal';
@@ -53,26 +53,7 @@ export default function RegisterImportModal({
       if (saveCleanExcelToVault) {
         try {
           const tableRows: string[][] = [
-            [
-              'Sr. No',
-              'FSO Name',
-              'Inspection Date',
-              'Firm Name and Address',
-              'Licence No.',
-              'Improvement notice Date offline',
-              'improvement Notic online upload date',
-              'Reply Submitted by FBO Date',
-              'Followup Inspection Date',
-              'Reccommndation after Followup inspection',
-              'Hearing Date IF any',
-              'Hearing Order',
-              'Post Inspection after if any',
-              'Reccommndation',
-              'Suspention',
-              'Appel',
-              'Remark',
-              'Closed on Foscos',
-            ],
+            [...OFFICIAL_REGISTER_HEADERS],
             ...parsed.rows.map((r) => [
               r.srNo,
               r.fsoName,

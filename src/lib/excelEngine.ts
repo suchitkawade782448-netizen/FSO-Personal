@@ -11,24 +11,24 @@ import {
 import type { FboShop, InspectionRecord, StoredFile } from './types';
 
 export const OFFICIAL_REGISTER_HEADERS = [
-  'Sr. No',
+  'Sr. No.',
   'FSO Name',
   'Inspection Date',
   'Firm Name and Address',
   'Licence No.',
-  'Improvement notice Date offline',
-  'improvement Notic online upload date',
+  'Improvement Notice Date (Offline)',
+  'Improvement Notice Online Upload Date',
   'Reply Submitted by FBO Date',
-  'Followup Inspection Date',
-  'Reccommndation after Followup inspection',
-  'Hearing Date IF any',
+  'Follow-Up Inspection Date',
+  'Recommendation after Follow-Up Inspection',
+  'Hearing Date (if any)',
   'Hearing Order',
-  'Post Inspection after if any',
-  'Reccommndation',
-  'Suspention',
-  'Appel',
+  'Post-Inspection Date (if any)',
+  'Recommendation',
+  'Suspension',
+  'Appeal',
   'Remark',
-  'Closed on Foscos',
+  'Closed on FoSCoS',
 ] as const;
 
 export interface OfficialRegisterExportRow {
@@ -665,26 +665,16 @@ export async function buildCombinedRegisterWorkbookBlob(
 
   // Tab 4: Exact Official 18-Column Register Format (Columns A–R, DD.MM.YYYY, zero 450MB bloat)
   const s4 = wb.addWorksheet('18-Col Zone Register');
-  s4.columns = [
-    { header: 'Sr. No', key: 'sr', width: 8 },
-    { header: 'FSO Name', key: 'fso', width: 15 },
-    { header: 'Inspection Date', key: 'idate', width: 14 },
-    { header: 'Firm Name and Address', key: 'firm', width: 46 },
-    { header: 'Licence No.', key: 'lic', width: 18 },
-    { header: 'Improvement notice Date offline', key: 'noff', width: 16 },
-    { header: 'improvement Notic online upload date', key: 'nonl', width: 16 },
-    { header: 'Reply Submitted by FBO Date', key: 'reply', width: 22 },
-    { header: 'Followup Inspection Date', key: 'fdate', width: 18 },
-    { header: 'Reccommndation after Followup inspection', key: 'frec', width: 28 },
-    { header: 'Hearing Date IF any', key: 'hdate', width: 14 },
-    { header: 'Hearing Order', key: 'hord', width: 16 },
-    { header: 'Post Inspection after if any', key: 'postd', width: 16 },
-    { header: 'Reccommndation', key: 'prec', width: 18 },
-    { header: 'Suspention', key: 'susp', width: 12 },
-    { header: 'Appel', key: 'app', width: 12 },
-    { header: 'Remark', key: 'rem', width: 30 },
-    { header: 'Closed on Foscos', key: 'closed', width: 15 },
-  ];
+  const s4Keys = [
+    'sr', 'fso', 'idate', 'firm', 'lic', 'noff', 'nonl', 'reply', 'fdate',
+    'frec', 'hdate', 'hord', 'postd', 'prec', 'susp', 'app', 'rem', 'closed',
+  ] as const;
+  const s4Widths = [8, 15, 14, 46, 18, 16, 16, 22, 18, 28, 14, 16, 16, 18, 12, 12, 30, 15];
+  s4.columns = OFFICIAL_REGISTER_HEADERS.map((header, idx) => ({
+    header,
+    key: s4Keys[idx],
+    width: s4Widths[idx] || 18,
+  }));
   styleHeaderRow(s4.getRow(1));
   enriched.forEach((item, idx) => {
     const { ins, shop } = item;

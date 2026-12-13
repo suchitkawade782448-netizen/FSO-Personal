@@ -740,6 +740,13 @@ describe('registerParser & officer tagging workflow', () => {
     const exportedRows = parsedBack[0].rows;
     expect(exportedRows).toHaveLength(4);
     expect(exportedRows[0]).toEqual([...OFFICIAL_REGISTER_HEADERS]);
+    const reimportedClean = parseImprovementRegisterWorksheets(parsedBack);
+    expect(reimportedClean).not.toBeNull();
+    expect(reimportedClean!.rows).toHaveLength(3);
+    expect(reimportedClean!.rows[0].postRecommendation).toBe('Satisfactory');
+    expect(reimportedClean!.rows[0].suspensionStatus).toBe('No');
+    expect(reimportedClean!.rows[0].appealStatus).toBe('Nil');
+    expect(reimportedClean!.rows[0].closedOnFoscos).toBe(true);
     expect(exportedRows[1][0]).toBe('1');
     expect(exportedRows[1][1]).toBe('S.P.Patil');
     expect(exportedRows[1][2]).toBe('03.04.2026');
