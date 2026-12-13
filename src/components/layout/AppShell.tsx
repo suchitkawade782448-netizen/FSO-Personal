@@ -91,7 +91,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   const queryNowMs = useLiveQuery(async () => Date.now(), [files.length, profile?.lastBackupAt], 0);
 
   const inboxCount = useMemo(
-    () => files.filter((f) => f.linkedEntityType === 'inbox' || !f.shopId).length,
+    () => files.filter((f) => f.linkedEntityType === 'inbox' || (!f.shopId && f.linkedEntityType !== 'general')).length,
     [files]
   );
 

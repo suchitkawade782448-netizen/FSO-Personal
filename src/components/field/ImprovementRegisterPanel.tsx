@@ -8,12 +8,16 @@ import {
   ClipboardCheck,
   Download,
   ExternalLink,
+  Pencil,
+  Plus,
   Search,
   Tag,
   Upload,
   UserCheck,
 } from 'lucide-react';
 import AssigneeSelect from '@/components/field/AssigneeSelect';
+import FilePreviewModal from '@/components/field/FilePreviewModal';
+import RegisterRowEditorModal from '@/components/field/RegisterRowEditorModal';
 import { formatDisplayDate, todayISO } from '@/lib/db';
 import { exportCombinedRegisterWorkbook } from '@/lib/excelEngine';
 import type { RegisterStage } from '@/lib/registerParser';
@@ -92,6 +96,17 @@ export default function ImprovementRegisterPanel({
   const [customOfficerDraft, setCustomOfficerDraft] = useState('');
   const [editingMyOfficer, setEditingMyOfficer] = useState(false);
   const [bulkCustomTarget, setBulkCustomTarget] = useState('');
+  const [editorTarget, setEditorTarget] = useState<{
+    mode: 'new' | 'edit';
+    inspection?: InspectionRecord;
+    shop?: FboShop;
+  } | null>(null);
+  const [previewExcelFile, setPreviewExcelFile] = useState<StoredFile | null>(null);
+
+  const registerExcelFiles = useMemo(
+    () => files.filter((f) => f.docCategory === 'excel_register' || f.fileExt === 'xlsx'),
+    [files]
+  );
 
   const activeOfficer = (profile?.registerFsoName || profile?.name || '').trim();
   const activeKey = normalizeOfficerKey(activeOfficer);
@@ -270,6 +285,14 @@ export default function ImprovementRegisterPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setEditorTarget({ mode: 'new' })}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-brand" />
+              + Add FBO / Row
+            </button>
             {onTriggerUploadRegister && (
               <button
                 type="button"
@@ -278,6 +301,17 @@ export default function ImprovementRegisterPanel({
               >
                 <Upload className="w-3.5 h-3.5 text-brand" />
                 Upload Zone Excel
+              </button>
+            )}
+            {registerExcelFiles.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setPreviewExcelFile(registerExcelFiles[0])}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer"
+                title={`View/Edit ${registerExcelFiles[0].fileName}`}
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-brand" />
+                View / Edit Excel ({registerExcelFiles.length})
               </button>
             )}
             <button
@@ -596,6 +630,15 @@ export default function ImprovementRegisterPanel({
                       }
                       onRevert={() => untagInspections([ins.id])}
                     />
+                    <button
+                      type="button"
+                      onClick={() => setEditorTarget({ mode: 'edit', inspection: ins, shop })}
+                      title="Edit all 18 columns, Shop Name & Dates"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold border border-line bg-surface-muted text-ink hover:border-brand cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      Edit
+                    </button>
                     {shop && (
                       <Link
                         href={`/fbos?shopId=${encodeURIComponent(shop.id)}`}
@@ -707,6 +750,27 @@ export default function ImprovementRegisterPanel({
           </div>
         )}
       </div>
+
+      {editorTarget && (
+        <RegisterRowEditorModal
+          existingInspection={editorTarget.inspection}
+          existingShop={editorTarget.shop}
+          myOfficerName={activeOfficer}
+          knownOfficers={knownOfficers}
+          onClose={() => setEditorTarget(null)}
+          onSaved={(msg) => {
+            setEditorTarget(null);
+            setStatusBanner(msg);
+          }}
+        />
+      )}
+      {previewExcelFile && (
+        <FilePreviewModal
+          file={previewExcelFile}
+          shops={shops}
+          onClose={() => setPreviewExcelFile(null)}
+        />
+      )}
     </div>
   );
 }

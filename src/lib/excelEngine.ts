@@ -601,3 +601,19 @@ export async function exportCombinedRegisterWorkbook(
   const mode = await shareOrDownloadFile(blob, fileName, 'Combined FSO Improvement Register Report');
   return { mode, pendingCount, completedCount };
 }
+
+export async function buildWorkbookBlobFromRows(sheetName: string, rows: string[][]): Promise<Blob> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet(sheetName.slice(0, 30) || 'Sheet1');
+  if (rows.length > 0) {
+    rows.forEach((r, idx) => {
+      const added = ws.addRow(r);
+      if (idx === 0) styleHeaderRow(added);
+    });
+    applyThinBorders(ws);
+  }
+  const buffer = await wb.xlsx.writeBuffer();
+  return new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+}

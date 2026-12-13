@@ -253,8 +253,11 @@ function FbosCabinetInner() {
 
   const duplicateClusters = useMemo(() => findDuplicateShopClusters(shops), [shops]);
 
+  const [shopAssigneeDraft, setShopAssigneeDraft] = useState('');
+
   function openAddShopModal() {
     setEditingShopId(null);
+    setShopAssigneeDraft(myOfficerName || '');
     setNewShop({
       shopName: '',
       ownerName: '',
@@ -269,6 +272,7 @@ function FbosCabinetInner() {
 
   function openEditShopModal(shop: FboShop) {
     setEditingShopId(shop.id);
+    setShopAssigneeDraft(shop.taggedToFsoName || shop.assignedFsoName || myOfficerName || '');
     setNewShop({
       shopName: shop.shopName,
       ownerName: shop.ownerName,
@@ -285,16 +289,40 @@ function FbosCabinetInner() {
     e.preventDefault();
     if (!newShop.shopName.trim()) return;
     const now = Date.now();
+    const cleanAssignee = shopAssigneeDraft.trim();
     if (editingShopId) {
-      await db.shops.update(editingShopId, {
-        shopName: newShop.shopName.trim(),
-        ownerName: newShop.ownerName.trim(),
-        fssaiNo: newShop.fssaiNo.replace(/\s+/g, ''),
-        phone: newShop.phone.trim(),
-        wardArea: newShop.wardArea.trim(),
-        address: newShop.address.trim(),
-        category: newShop.category,
-        updatedAt: now,
+      const prevShop = shops.find((s) => s.id === editingShopId);
+      const nextTagged =
+        cleanAssignee &&
+        prevShop?.assignedFsoName &&
+        prevShop.assignedFsoName.toLowerCase() !== cleanAssignee.toLowerCase()
+          ? cleanAssignee
+          : prevShop?.taggedToFsoName || undefined;
+      await db.transaction('rw', [db.shops, db.inspections], async () => {
+        await db.shops.update(editingShopId, {
+          shopName: newShop.shopName.trim(),
+          ownerName: newShop.ownerName.trim(),
+          fssaiNo: newShop.fssaiNo.replace(/\s+/g, ''),
+          phone: newShop.phone.trim(),
+          wardArea: newShop.wardArea.trim(),
+          address: newShop.address.trim(),
+          category: newShop.category,
+          assignedFsoName: prevShop?.assignedFsoName || cleanAssignee || undefined,
+          taggedToFsoName: nextTagged,
+          updatedAt: now,
+        });
+        if (cleanAssignee) {
+          await db.inspections
+            .where('shopId')
+            .equals(editingShopId)
+            .modify((ins) => {
+              if (!ins.assignedFsoName) ins.assignedFsoName = cleanAssignee;
+              else if (ins.assignedFsoName.toLowerCase() !== cleanAssignee.toLowerCase()) {
+                ins.taggedToFsoName = cleanAssignee;
+              }
+              ins.updatedAt = now;
+            });
+        }
       });
       setAddModalOpen(false);
       setEditingShopId(null);
@@ -311,6 +339,7 @@ function FbosCabinetInner() {
       wardArea: newShop.wardArea.trim(),
       address: newShop.address.trim(),
       category: newShop.category,
+      assignedFsoName: cleanAssignee || myOfficerName || undefined,
       noticeStatus: 'none',
       createdAt: now,
       updatedAt: now,
@@ -979,6 +1008,22 @@ function FbosCabinetInner() {
                   onChange={(e) => setNewShop({ ...newShop, phone: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
                 />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">Assigned FSO / Officer</span>
+                <input
+                  type="text"
+                  list="shop-fso-assignees"
+                  value={shopAssigneeDraft}
+                  onChange={(e) => setShopAssigneeDraft(e.target.value)}
+                  placeholder="e.g., H.A.Yeole"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
+                />
+                <datalist id="shop-fso-assignees">
+                  {knownOfficers.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
               </label>
               <label className="space-y-1 sm:col-span-2">
                 <span className="font-semibold text-ink-secondary">Address</span>

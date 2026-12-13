@@ -400,7 +400,7 @@ export async function runAgenticCommand(query: string, currentPath = '/'): Promi
     const sec77Urgent = cases.filter(
       (c) => c.status === 'do_sanction_pending' && (daysDiffFromToday(c.sec77LimitDate) ?? 999) <= 60
     );
-    const inboxCount = files.filter((f) => f.linkedEntityType === 'inbox' || !f.shopId).length;
+    const inboxCount = files.filter((f) => f.linkedEntityType === 'inbox' || (!f.shopId && f.linkedEntityType !== 'general')).length;
 
     const stepsExecuted = [
       `Scanned ${shops.length} shops, ${inspections.length} visits & ${files.length} files`,

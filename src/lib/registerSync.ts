@@ -1,7 +1,7 @@
 import { addDaysISO, db, todayISO, uid } from './db';
 import { findMatchingShop } from './fileExtractor';
 import type { ParsedImprovementRegisterResult, RegisterStage } from './registerParser';
-import type { FboShop, InspectionRecord, ShopNoticeStatus } from './types';
+import type { DocCategory, FboShop, InspectionRecord, ShopNoticeStatus } from './types';
 
 export interface RegisterImportSummary {
   totalRows: number;
@@ -360,9 +360,24 @@ export async function tagInspectionsToOfficer(
       });
     }
     for (const sid of shopIds) {
+      const shop = await db.shops.get(sid);
+      const shopIns = await db.inspections.where('shopId').equals(sid).toArray();
+      const latestIns = shopIns.sort((a, b) => b.visitDate.localeCompare(a.visitDate))[0];
+      const latestDate = latestIns
+        ? latestIns.reinspectionCompletedDate ||
+          latestIns.answersReceivedDate ||
+          latestIns.noticeOnlineDate ||
+          latestIns.noticeOfflineDate ||
+          latestIns.visitDate
+        : shop?.lastInspectedDate;
       await db.shops.update(sid, {
         taggedToFsoName: cleanName,
         tagNote: note?.trim() || 'Tagged to active officer',
+        lastInspectedDate:
+          !shop?.lastInspectedDate || (latestDate && latestDate >= shop.lastInspectedDate)
+            ? latestDate
+            : shop.lastInspectedDate,
+        noticeStatus: latestIns ? stageToShopNoticeStatus(computeCombinedStage(latestIns)) : shop?.noticeStatus,
         updatedAt: now,
       });
     }
@@ -404,9 +419,25 @@ export async function tagShopToOfficer(
   if (!cleanName) return;
   const now = Date.now();
   await db.transaction('rw', [db.shops, db.inspections], async () => {
+    const shop = await db.shops.get(shopId);
+    const shopIns = await db.inspections.where('shopId').equals(shopId).toArray();
+    const latestIns = shopIns.sort((a, b) => b.visitDate.localeCompare(a.visitDate))[0];
+    const latestDate = latestIns
+      ? latestIns.reinspectionCompletedDate ||
+        latestIns.answersReceivedDate ||
+        latestIns.noticeOnlineDate ||
+        latestIns.noticeOfflineDate ||
+        latestIns.visitDate
+      : shop?.lastInspectedDate;
+
     await db.shops.update(shopId, {
       taggedToFsoName: cleanName,
       tagNote: note?.trim() || 'Tagged to active officer',
+      lastInspectedDate:
+        !shop?.lastInspectedDate || (latestDate && latestDate >= shop.lastInspectedDate)
+          ? latestDate
+          : shop.lastInspectedDate,
+      noticeStatus: latestIns ? stageToShopNoticeStatus(computeCombinedStage(latestIns)) : shop?.noticeStatus,
       updatedAt: now,
     });
     await db.inspections
@@ -497,18 +528,352 @@ export async function updateRegisterCycleStatus(
   const existing = await db.inspections.get(inspectionId);
   if (!existing) return;
   const now = Date.now();
+  const profile = await db.profile.get('default');
+  const noticeDays = profile?.defaultNoticeDays || 14;
+  const reinspectDays = profile?.defaultReinspectDays || 5;
+
+  const mergedExtra = { ...(existing.extraFields || {}) };
+  if (patch.noticeOfflineDate !== undefined) delete mergedExtra.rawNoticeOffline;
+  if (patch.noticeOnlineDate !== undefined) delete mergedExtra.rawNoticeOnline;
+  if (patch.answersReceivedDate !== undefined || patch.replyInwardRef !== undefined) delete mergedExtra.rawReply;
+  if (patch.reinspectionCompletedDate !== undefined || patch.followupDatesText !== undefined) delete mergedExtra.rawFollowup;
+  if (patch.followupRecommendation !== undefined) delete mergedExtra.rawFollowupRec;
+  if (patch.finalRemark !== undefined) delete mergedExtra.rawRemark;
+
   const next: InspectionRecord = {
     ...existing,
     ...patch,
+    source: existing.source === 'excel_register' ? 'combined' : existing.source,
+    noticeDueDate:
+      patch.noticeOfflineDate || patch.noticeOnlineDate
+        ? addDaysISO(patch.noticeOfflineDate || patch.noticeOnlineDate || existing.visitDate, noticeDays)
+        : existing.noticeDueDate,
+    reinspectionDueDate:
+      patch.answersReceivedDate && !(patch.reinspectionCompletedDate || existing.reinspectionCompletedDate)
+        ? addDaysISO(patch.answersReceivedDate, reinspectDays)
+        : existing.reinspectionDueDate,
     reinspectionResult: patch.closedOnFoscos ? 'complied' : existing.reinspectionResult,
+    extraFields: mergedExtra,
     updatedAt: now,
   };
   const stage = computeCombinedStage(next);
+  const latestDate =
+    next.reinspectionCompletedDate ||
+    next.answersReceivedDate ||
+    next.noticeOnlineDate ||
+    next.noticeOfflineDate ||
+    next.visitDate;
+
   await db.transaction('rw', [db.inspections, db.shops], async () => {
     await db.inspections.put(next);
+    const shop = await db.shops.get(existing.shopId);
     await db.shops.update(existing.shopId, {
       noticeStatus: stageToShopNoticeStatus(stage),
+      lastInspectedDate:
+        !shop?.lastInspectedDate || (latestDate && latestDate >= shop.lastInspectedDate)
+          ? latestDate
+          : shop.lastInspectedDate,
       updatedAt: now,
     });
+  });
+}
+
+export interface FullRegisterEntryInput {
+  inspectionId?: string;
+  shopId?: string;
+  shopName: string;
+  ownerName: string;
+  fssaiNo: string;
+  wardArea: string;
+  address: string;
+  assigneeName: string;
+  registerSrNo?: string;
+  visitDate: string;
+  noticeOfflineDate?: string;
+  noticeOnlineDate?: string;
+  answersReceivedDate?: string;
+  replyInwardRef?: string;
+  replyReceivedFlag?: boolean;
+  reinspectionCompletedDate?: string;
+  followupDatesText?: string;
+  followupRecommendation?: string;
+  hearingDate?: string;
+  hearingOrder?: string;
+  postInspectionDate?: string;
+  postRecommendation?: string;
+  suspensionStatus?: string;
+  appealStatus?: string;
+  finalRemark?: string;
+  closedOnFoscos?: boolean;
+}
+
+export async function saveFullRegisterEntry(input: FullRegisterEntryInput): Promise<{ shopId: string; inspectionId: string }> {
+  const now = Date.now();
+  const profile = await db.profile.get('default');
+  const noticeDays = profile?.defaultNoticeDays || 14;
+  const reinspectDays = profile?.defaultReinspectDays || 5;
+  const cleanName = input.shopName.trim() || 'Unnamed Establishment';
+  const cleanLic = input.fssaiNo.replace(/\s+/g, '');
+  const cleanAssignee = input.assigneeName.trim();
+
+  let savedShopId = input.shopId || '';
+  let savedInspectionId = input.inspectionId || '';
+
+  await db.transaction('rw', [db.shops, db.inspections], async () => {
+    const existingIns = savedInspectionId ? await db.inspections.get(savedInspectionId) : undefined;
+    if (existingIns && !savedShopId) savedShopId = existingIns.shopId;
+
+    let shop = savedShopId ? await db.shops.get(savedShopId) : undefined;
+    if (!shop && cleanLic) {
+      shop = (await db.shops.where('fssaiNo').equals(cleanLic).first()) || undefined;
+    }
+
+    const noticeBase = input.noticeOfflineDate || input.noticeOnlineDate;
+    const noticeDueDate = noticeBase ? addDaysISO(noticeBase, noticeDays) : existingIns?.noticeDueDate;
+    const replyDone = Boolean(
+      input.answersReceivedDate || input.replyInwardRef?.trim() || input.replyReceivedFlag
+    );
+    const reinspectDueDate =
+      replyDone && !input.reinspectionCompletedDate && !input.followupDatesText?.trim() && !input.closedOnFoscos
+        ? addDaysISO(input.answersReceivedDate || todayISO(), reinspectDays)
+        : undefined;
+
+    const tempIns: InspectionRecord = {
+      id: existingIns?.id || uid('ins'),
+      shopId: shop?.id || '',
+      foscorisRefId: existingIns?.foscorisRefId,
+      visitType: existingIns?.visitType || 'routine',
+      visitDate: input.visitDate || todayISO(),
+      notes: input.finalRemark?.trim() || existingIns?.notes || '',
+      defects: existingIns?.defects || [],
+      outcome: 'notice_sec32',
+      source: existingIns?.source === 'excel_register' ? 'combined' : existingIns?.source || 'manual',
+      registerSrNo: input.registerSrNo?.trim() || existingIns?.registerSrNo,
+      assignedFsoName: existingIns?.assignedFsoName || cleanAssignee || undefined,
+      taggedToFsoName:
+        cleanAssignee &&
+        existingIns?.assignedFsoName &&
+        normalizeOfficerKey(cleanAssignee) !== normalizeOfficerKey(existingIns.assignedFsoName)
+          ? cleanAssignee
+          : existingIns?.taggedToFsoName && cleanAssignee
+            ? cleanAssignee
+            : existingIns?.taggedToFsoName,
+      taggedAt: cleanAssignee ? now : existingIns?.taggedAt,
+      noticeOfflineDate: input.noticeOfflineDate || undefined,
+      noticeOnlineDate: input.noticeOnlineDate || undefined,
+      noticeDueDate,
+      answersReceivedDate: input.answersReceivedDate || undefined,
+      replyInwardRef: input.replyInwardRef?.trim() || undefined,
+      replyReceivedFlag: replyDone,
+      reinspectionDueDate: reinspectDueDate,
+      reinspectionCompletedDate: input.reinspectionCompletedDate || undefined,
+      followupDatesText: input.followupDatesText?.trim() || undefined,
+      followupRecommendation: input.followupRecommendation?.trim() || undefined,
+      hearingDate: input.hearingDate || undefined,
+      hearingOrder: input.hearingOrder?.trim() || undefined,
+      postInspectionDate: input.postInspectionDate?.trim() || undefined,
+      postRecommendation: input.postRecommendation?.trim() || undefined,
+      suspensionStatus: input.suspensionStatus?.trim() || undefined,
+      appealStatus: input.appealStatus?.trim() || undefined,
+      finalRemark: input.finalRemark?.trim() || undefined,
+      closedOnFoscos: Boolean(input.closedOnFoscos),
+      reinspectionResult: input.closedOnFoscos ? 'complied' : existingIns?.reinspectionResult,
+      extraFields: {
+        ...(existingIns?.extraFields || {}),
+        rawFirmAndAddress: `${cleanName}${input.ownerName.trim() ? `, ${input.ownerName.trim()}` : ''}\n${input.address.trim() || input.wardArea.trim()}`.trim(),
+        rawNoticeOffline: '',
+        rawNoticeOnline: '',
+        rawReply: '',
+        rawFollowup: '',
+        rawFollowupRec: input.followupRecommendation?.trim() || '',
+        rawHearingDate: '',
+        rawHearingOrder: input.hearingOrder?.trim() || '',
+        rawPostInspection: input.postInspectionDate?.trim() || '',
+        rawPostRec: input.postRecommendation?.trim() || '',
+        rawSuspension: input.suspensionStatus?.trim() || '',
+        rawAppeal: input.appealStatus?.trim() || '',
+        rawRemark: input.finalRemark?.trim() || '',
+      },
+      createdAt: existingIns?.createdAt || now,
+      updatedAt: now,
+    };
+
+    const stage = computeCombinedStage(tempIns);
+    const stageNotice = stageToShopNoticeStatus(stage);
+    const latestDate =
+      tempIns.reinspectionCompletedDate ||
+      tempIns.answersReceivedDate ||
+      tempIns.noticeOnlineDate ||
+      tempIns.noticeOfflineDate ||
+      tempIns.visitDate;
+
+    if (!shop) {
+      const newShopId = uid('shop');
+      const newShop: FboShop = {
+        id: newShopId,
+        shopName: cleanName,
+        ownerName: input.ownerName.trim(),
+        fssaiNo: cleanLic,
+        phone: '',
+        wardArea: input.wardArea.trim(),
+        address: input.address.trim(),
+        category: 'General',
+        noticeStatus: stageNotice,
+        lastInspectedDate: latestDate,
+        assignedFsoName: cleanAssignee || undefined,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.shops.put(newShop);
+      savedShopId = newShopId;
+    } else {
+      savedShopId = shop.id;
+      await db.shops.update(shop.id, {
+        shopName: cleanName,
+        ownerName: input.ownerName.trim(),
+        fssaiNo: cleanLic,
+        wardArea: input.wardArea.trim(),
+        address: input.address.trim(),
+        noticeStatus: stageNotice,
+        lastInspectedDate:
+          !shop.lastInspectedDate || latestDate >= shop.lastInspectedDate
+            ? latestDate
+            : shop.lastInspectedDate,
+        assignedFsoName: shop.assignedFsoName || cleanAssignee || undefined,
+        taggedToFsoName:
+          cleanAssignee &&
+          shop.assignedFsoName &&
+          normalizeOfficerKey(cleanAssignee) !== normalizeOfficerKey(shop.assignedFsoName)
+            ? cleanAssignee
+            : cleanAssignee || shop.taggedToFsoName,
+        updatedAt: now,
+      });
+    }
+
+    tempIns.shopId = savedShopId;
+    await db.inspections.put(tempIns);
+    savedInspectionId = tempIns.id;
+  });
+
+  return { shopId: savedShopId, inspectionId: savedInspectionId };
+}
+
+export async function syncUploadedFileMetadataToShop(params: {
+  fileId: string;
+  shopId: string | null;
+  docCategory: DocCategory;
+  detectedDate?: string;
+  refNo?: string;
+  fssaiNo?: string;
+  notes?: string;
+  extractedText?: string;
+}): Promise<void> {
+  const now = Date.now();
+  const profile = await db.profile.get('default');
+  const officerName = profile?.registerFsoName || profile?.name || undefined;
+  const noticeDays = profile?.defaultNoticeDays || 14;
+  const reinspectDays = profile?.defaultReinspectDays || 5;
+  const existingFile = await db.files.get(params.fileId);
+  if (!existingFile) return;
+
+  await db.transaction('rw', [db.files, db.shops, db.inspections], async () => {
+    await db.files.update(params.fileId, {
+      shopId: params.shopId || null,
+      linkedEntityType: params.shopId ? 'shop' : 'inbox',
+      docCategory: params.docCategory,
+      notes: params.notes?.trim() || undefined,
+      extractedText: params.extractedText ?? existingFile.extractedText,
+      extractedMeta: {
+        ...existingFile.extractedMeta,
+        detectedDate: params.detectedDate || existingFile.extractedMeta.detectedDate,
+        refNo: params.refNo || existingFile.extractedMeta.refNo,
+        fssaiNo: params.fssaiNo || existingFile.extractedMeta.fssaiNo,
+      },
+    });
+
+    if (!params.shopId) return;
+    const shop = await db.shops.get(params.shopId);
+    if (!shop) return;
+    const dateIso = params.detectedDate || existingFile.extractedMeta.detectedDate || todayISO();
+
+    const shopPatch: Partial<FboShop> = { updatedAt: now };
+    if (!shop.lastInspectedDate || dateIso >= shop.lastInspectedDate) {
+      shopPatch.lastInspectedDate = dateIso;
+    }
+
+    if (params.docCategory === 'fbo_answers') {
+      shopPatch.noticeStatus = 'answers_received';
+      const active = await db.inspections
+        .where('shopId')
+        .equals(shop.id)
+        .filter((i) => !i.closedOnFoscos && !i.reinspectionCompletedDate)
+        .first();
+      const reinspectDue = addDaysISO(dateIso, reinspectDays);
+      if (active) {
+        await db.inspections.update(active.id, {
+          answersReceivedDate: dateIso,
+          replyReceivedFlag: true,
+          replyInwardRef: params.refNo || active.replyInwardRef,
+          reinspectionDueDate: reinspectDue,
+          source: active.source === 'excel_register' ? 'combined' : active.source,
+          updatedAt: now,
+        });
+      } else {
+        await db.inspections.put({
+          id: uid('ins'),
+          shopId: shop.id,
+          visitType: 'routine',
+          visitDate: dateIso,
+          notes: params.notes?.trim() || `FBO Answers (${existingFile.fileName})`,
+          defects: [],
+          outcome: 'notice_sec32',
+          source: 'pdf_upload',
+          assignedFsoName: shop.taggedToFsoName || shop.assignedFsoName || officerName,
+          answersReceivedDate: dateIso,
+          replyInwardRef: params.refNo || undefined,
+          replyReceivedFlag: true,
+          reinspectionDueDate: reinspectDue,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    } else if (params.docCategory === 'notice_sec32') {
+      shopPatch.noticeStatus = 'notice_sent';
+      const due = addDaysISO(dateIso, noticeDays);
+      const active = await db.inspections
+        .where('shopId')
+        .equals(shop.id)
+        .filter((i) => !i.closedOnFoscos && !i.reinspectionCompletedDate)
+        .first();
+      if (active) {
+        await db.inspections.update(active.id, {
+          outcome: 'notice_sec32',
+          noticeOfflineDate: dateIso,
+          noticeDueDate: due,
+          noticeRefNo: params.refNo || active.noticeRefNo,
+          source: active.source === 'excel_register' ? 'combined' : active.source,
+          updatedAt: now,
+        });
+      } else {
+        await db.inspections.put({
+          id: uid('ins'),
+          shopId: shop.id,
+          visitType: 'routine',
+          visitDate: dateIso,
+          notes: params.notes?.trim() || `Sec 32 Notice (${existingFile.fileName})`,
+          defects: [],
+          outcome: 'notice_sec32',
+          source: 'pdf_upload',
+          assignedFsoName: shop.taggedToFsoName || shop.assignedFsoName || officerName,
+          noticeOfflineDate: dateIso,
+          noticeDueDate: due,
+          noticeRefNo: params.refNo || undefined,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+
+    await db.shops.update(shop.id, shopPatch);
   });
 }

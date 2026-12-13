@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, UserCheck, X } from 'lucide-react';
+import { db, uid } from '@/lib/db';
+import { buildWorkbookBlobFromRows } from '@/lib/excelEngine';
 import type { ParsedImprovementRegisterResult } from '@/lib/registerParser';
 import { importImprovementRegisterToDb, type RegisterImportSummary } from '@/lib/registerSync';
 
@@ -27,6 +29,7 @@ export default function RegisterImportModal({
   );
   const [customOfficer, setCustomOfficer] = useState('');
   const [useCustom, setUseCustom] = useState(false);
+  const [saveCleanExcelToVault, setSaveCleanExcelToVault] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,6 +46,73 @@ export default function RegisterImportModal({
     setError(null);
     try {
       const summary = await importImprovementRegisterToDb(parsed, effectiveOfficer);
+
+      if (saveCleanExcelToVault) {
+        try {
+          const tableRows: string[][] = [
+            [
+              'Sr. No',
+              'FSO Name',
+              'Inspection Date',
+              'Firm Name and Address',
+              'Licence No.',
+              'Improvement notice Date offline',
+              'improvement Notic online upload date',
+              'Reply Submitted by FBO Date',
+              'Followup Inspection Date',
+              'Reccommndation after Followup inspection',
+              'Hearing Date IF any',
+              'Hearing Order',
+              'Post Inspection after if any',
+              'Reccommndation',
+              'Suspention',
+              'Appel',
+              'Remark',
+              'Closed on Foscos',
+            ],
+            ...parsed.rows.map((r) => [
+              r.srNo,
+              r.fsoName,
+              r.inspectionDateRaw,
+              r.rawFirmAndAddress,
+              r.fssaiNo,
+              r.noticeOfflineRaw,
+              r.noticeOnlineRaw,
+              r.replyRaw,
+              r.followupDatesText,
+              r.followupRecommendation,
+              r.hearingDateRaw,
+              r.hearingOrder,
+              r.postInspectionRaw,
+              r.postRecommendation,
+              r.suspensionStatus,
+              r.appealStatus,
+              r.finalRemark,
+              r.closedOnFoscos ? 'Yes' : '',
+            ]),
+          ];
+          const cleanBlob = await buildWorkbookBlobFromRows(parsed.sheetName || 'Sheet2', tableRows);
+          const now = Date.now();
+          await db.files.put({
+            id: uid('file'),
+            shopId: null,
+            linkedEntityType: 'general',
+            fileName,
+            mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            fileExt: 'xlsx',
+            sizeBytes: cleanBlob.size,
+            docCategory: 'excel_register',
+            extractedText: `${fileName} · ${parsed.rows.length} rows (${parsed.detectedFsoNames.join(', ')})`,
+            extractedMeta: { guessedCategory: 'excel_register' },
+            notes: `Imported ${parsed.rows.length} register rows as ${effectiveOfficer}`,
+            blob: cleanBlob,
+            createdAt: now,
+          });
+        } catch {
+          // Non-fatal if vault archive write hits quota
+        }
+      }
+
       onImported(summary);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save register records.');
@@ -169,6 +239,16 @@ export default function RegisterImportModal({
             />
           )}
         </div>
+
+        <label className="flex items-center gap-2 text-xs text-ink-secondary cursor-pointer pt-1">
+          <input
+            type="checkbox"
+            checked={saveCleanExcelToVault}
+            onChange={(e) => setSaveCleanExcelToVault(e.target.checked)}
+            className="accent-brand"
+          />
+          <span>Keep a lightweight editable copy of this Excel file in Saved Files</span>
+        </label>
 
         {error && (
           <div className="p-2.5 rounded-xl bg-danger-bg border border-danger-border text-danger-ink text-xs">

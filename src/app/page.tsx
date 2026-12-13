@@ -70,7 +70,10 @@ export default function HomePage() {
   );
 
   const hasDemoData = useMemo(() => shops.some((s) => s.tags?.includes('demo')), [shops]);
-  const inboxFiles = useMemo(() => files.filter((f) => f.linkedEntityType === 'inbox' || !f.shopId), [files]);
+  const inboxFiles = useMemo(
+    () => files.filter((f) => f.linkedEntityType === 'inbox' || (!f.shopId && f.linkedEntityType !== 'general')),
+    [files]
+  );
   const totalSampleCost = useMemo(
     () => samples.reduce((sum, s) => sum + (s.retailCostRs || 0), 0),
     [samples]

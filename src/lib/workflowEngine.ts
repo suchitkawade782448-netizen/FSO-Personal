@@ -95,7 +95,7 @@ export function computeWorkflowGuidance(input: WorkflowComputeInput): WorkflowGu
   const { shops, files, inspections, samples, cases, profile, driveState, drafts } = input;
 
   // Derived real domain metrics
-  const inboxFiles = files.filter((f) => f.linkedEntityType === 'inbox' || !f.shopId);
+  const inboxFiles = files.filter((f) => f.linkedEntityType === 'inbox' || (!f.shopId && f.linkedEntityType !== 'general'));
   const urgentVisitAlerts = inspections.filter(
     (ins) =>
       ins.outcome === 'notice_sec32' &&
