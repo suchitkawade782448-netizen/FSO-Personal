@@ -4,6 +4,7 @@ import React, { useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Camera, CheckCircle2, ChevronDown, ChevronUp, FileUp, Loader2, Pencil, Plus, ScanText, Sparkles, X } from 'lucide-react';
 import RegisterImportModal from '@/components/field/RegisterImportModal';
+import ThemeSelect from '@/components/ui/ThemeSelect';
 import { db, formatBytes, todayISO, uid } from '@/lib/db';
 import { prepareDroppedFiles, saveStagedFileToVault, type StagedDropItem } from '@/lib/fileActions';
 import { isExtractedPdfTextGarbled } from '@/lib/fileExtractor';
@@ -479,39 +480,45 @@ export default function FileDropzone({
                         </button>
                       )}
                     </div>
-                    <select
+                    <ThemeSelect
+                      size="md"
                       value={item.selectedShopId || ''}
                       disabled={Boolean(presetShopId)}
-                      onChange={(e) => updateStagedItem(item.tempId, { selectedShopId: e.target.value || null })}
-                      className="w-full px-2.5 py-2 rounded-lg border border-line bg-surface text-ink disabled:opacity-60"
-                    >
-                      <option value="">
-                        {item.pendingNewShopName?.trim()
-                          ? `+ Auto-Create "${item.pendingNewShopName.trim()}" on Save`
-                          : 'Unfiled Inbox (Or enter New Shop below)'}
-                      </option>
-                      {shops.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.shopName} {s.fssaiNo ? `(${s.fssaiNo})` : ''}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => updateStagedItem(item.tempId, { selectedShopId: val || null })}
+                      menuTitle="Select Shop / FBO"
+                      searchable
+                      searchPlaceholder="Search shop name or FSSAI..."
+                      options={[
+                        {
+                          value: '',
+                          label: item.pendingNewShopName?.trim()
+                            ? `+ Auto-Create "${item.pendingNewShopName.trim()}" on Save`
+                            : 'Unfiled Inbox (Or enter New Shop below)',
+                        },
+                        ...shops.map((s) => ({
+                          value: s.id,
+                          label: s.shopName,
+                          description: s.fssaiNo ? `FSSAI: ${s.fssaiNo}` : s.wardArea || undefined,
+                        })),
+                      ]}
+                    />
                   </div>
 
-                  <label className="space-y-1">
-                    <span className="font-semibold text-ink-secondary">Document Type</span>
-                    <select
+                  <div className="space-y-1">
+                    <span className="font-semibold text-ink-secondary block">Document Type</span>
+                    <ThemeSelect
+                      size="md"
                       value={item.selectedCategory}
-                      onChange={(e) => updateStagedItem(item.tempId, { selectedCategory: e.target.value as DocCategory })}
-                      className="w-full px-2.5 py-2 rounded-lg border border-line bg-surface text-ink"
-                    >
-                      {DOC_CATEGORY_OPTIONS.map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      onChange={(val) => updateStagedItem(item.tempId, { selectedCategory: val as DocCategory })}
+                      menuTitle="Document Type"
+                      searchable
+                      searchPlaceholder="Search document type..."
+                      options={DOC_CATEGORY_OPTIONS.map((opt) => ({
+                        value: opt.id,
+                        label: opt.label,
+                      }))}
+                    />
+                  </div>
                 </div>
 
                 {!presetShopId && !item.selectedShopId && quickShopTargetId !== item.tempId && (

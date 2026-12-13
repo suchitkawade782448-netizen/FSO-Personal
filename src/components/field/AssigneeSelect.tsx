@@ -26,10 +26,11 @@ export default function AssigneeSelect({
 }: AssigneeSelectProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number; width: number }>({
+  const [pos, setPos] = useState<{ top: number; left: number; width: number; isDesktop: boolean }>({
     top: 0,
     left: 0,
     width: 264,
+    isDesktop: true,
   });
   const [customName, setCustomName] = useState('');
   const [myDraft, setMyDraft] = useState('');
@@ -65,7 +66,7 @@ export default function AssigneeSelect({
       const top = fitsBelow
         ? rect.bottom + 6
         : Math.max(12, rect.top - estH - 6);
-      setPos({ top, left, width: menuW });
+      setPos({ top, left, width: menuW, isDesktop: window.innerWidth >= 640 });
     }
     setOpen(true);
   }
@@ -168,17 +169,18 @@ export default function AssigneeSelect({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-50"
+            className="fixed inset-0 z-[80] bg-black/35 sm:bg-transparent backdrop-blur-[1px] sm:backdrop-blur-none"
             onClick={(e) => {
               e.stopPropagation();
               setOpen(false);
             }}
           >
             <div
-              style={{ top: pos.top, left: pos.left, width: pos.width }}
+              style={pos.isDesktop ? { top: pos.top, left: pos.left, width: pos.width } : undefined}
               onClick={(e) => e.stopPropagation()}
-              className="fixed z-50 bg-surface border border-line rounded-2xl shadow-2xl p-3 space-y-2.5 text-xs max-h-[82dvh] overflow-y-auto pane-scroll"
+              className="fixed inset-x-0 bottom-0 sm:inset-auto sm:bottom-auto z-[81] bg-surface/98 backdrop-blur-xl border-t sm:border border-line rounded-t-3xl sm:rounded-2xl shadow-2xl p-3.5 sm:p-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-3 space-y-2.5 text-xs max-h-[82dvh] overflow-y-auto pane-scroll"
             >
+              <div className="sm:hidden w-10 h-1 rounded-full bg-line mx-auto -mt-1" />
               <div className="flex items-center justify-between border-b border-line-subtle pb-1.5">
                 <span className="font-bold text-ink">Assign Shop / Case</span>
                 <button

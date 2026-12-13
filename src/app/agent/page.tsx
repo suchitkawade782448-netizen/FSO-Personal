@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import MarathiTextArea from '@/components/field/MarathiTextArea';
 import ModalPortal from '@/components/ui/ModalPortal';
+import ThemeSelect from '@/components/ui/ThemeSelect';
 import { useWorkspaceDrafts, type AgentChatTurn } from '@/context/WorkspaceContext';
 import { db, uid } from '@/lib/db';
 import {
@@ -357,60 +358,77 @@ export default function AgentPage() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-          <label className="space-y-1">
-            <span className="font-semibold text-ink-secondary">Shop (Optional)</span>
-            <select
+          <div className="space-y-1">
+            <span className="font-semibold text-ink-secondary block">Shop (Optional)</span>
+            <ThemeSelect
+              size="md"
+              ariaLabel="Shop (Optional)"
+              menuTitle="Select Shop (Optional)"
+              searchable
+              searchPlaceholder="Search shop name..."
               value={draftShopId || shops[0]?.id || ''}
-              onChange={(e) => setDraftShopId(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-line bg-surface-muted text-ink"
-            >
-              {shops.length === 0 && <option value="">No shops saved yet</option>}
-              {shops.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.shopName}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="space-y-1">
-            <span className="font-semibold text-ink-secondary">Target Document</span>
-            <select
+              onChange={(val) => setDraftShopId(val)}
+              options={
+                shops.length === 0
+                  ? [{ value: '', label: 'No shops saved yet' }]
+                  : shops.map((s) => ({
+                      value: s.id,
+                      label: s.shopName,
+                      description: s.fssaiNo ? `FSSAI: ${s.fssaiNo}` : s.wardArea || undefined,
+                    }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <span className="font-semibold text-ink-secondary block">Target Document</span>
+            <ThemeSelect
+              size="md"
+              ariaLabel="Target Document"
+              menuTitle="Target Document Type"
               value={draftDocType}
-              onChange={(e) => setDraftDocType(e.target.value as DocTemplateType)}
-              className="w-full px-3 py-2 rounded-xl border border-line bg-surface-muted text-ink"
-            >
-              <option value="panchnama">Marathi / Bilingual Panchnama</option>
-              <option value="non_compliance">Non-Compliance Report</option>
-              <option value="sec32_draft">Sec 32 Improvement Notice Draft</option>
-              <option value="seizure_memo">Seizure / Destruction Memo</option>
-            </select>
-          </label>
-          <label className="space-y-1">
-            <span className="font-semibold text-ink-secondary">Draft Language</span>
-            <select
+              onChange={(val) => setDraftDocType(val as DocTemplateType)}
+              options={[
+                { value: 'panchnama', label: 'Marathi / Bilingual Panchnama' },
+                { value: 'non_compliance', label: 'Non-Compliance Report' },
+                { value: 'sec32_draft', label: 'Sec 32 Improvement Notice Draft' },
+                { value: 'seizure_memo', label: 'Seizure / Destruction Memo' },
+              ]}
+            />
+          </div>
+          <div className="space-y-1">
+            <span className="font-semibold text-ink-secondary block">Draft Language</span>
+            <ThemeSelect
+              size="md"
+              ariaLabel="Draft Language"
+              menuTitle="Draft Language"
               value={draftLang}
-              onChange={(e) => setDraftLang(e.target.value as typeof draftLang)}
-              className="w-full px-3 py-2 rounded-xl border border-line bg-surface-muted text-ink"
-            >
-              <option value="bilingual">English + Marathi</option>
-              <option value="mr">Marathi (मराठी)</option>
-              <option value="en">English</option>
-            </select>
-          </label>
+              onChange={(val) => setDraftLang(val as typeof draftLang)}
+              options={[
+                { value: 'bilingual', label: 'English + Marathi' },
+                { value: 'mr', label: 'Marathi (मराठी)' },
+                { value: 'en', label: 'English' },
+              ]}
+            />
+          </div>
         </div>
 
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-ink-secondary">Rough Field Notes</span>
             <div className="flex items-center gap-1.5">
-              <select
+              <ThemeSelect
+                size="xs"
+                align="right"
+                ariaLabel="Voice dictation language"
+                menuTitle="Voice Input Language"
                 value={voiceLang}
-                onChange={(e) => setVoiceLang(e.target.value as 'mr-IN' | 'en-IN')}
-                className="px-2 py-1 rounded-lg border border-line bg-surface-muted text-ink text-[11px]"
-              >
-                <option value="mr-IN">Voice: मराठी</option>
-                <option value="en-IN">Voice: English</option>
-              </select>
+                onChange={(val) => setVoiceLang(val as 'mr-IN' | 'en-IN')}
+                className="min-w-[120px]"
+                options={[
+                  { value: 'mr-IN', label: 'Voice: मराठी' },
+                  { value: 'en-IN', label: 'Voice: English' },
+                ]}
+              />
               <button
                 type="button"
                 onClick={toggleVoiceDictation}

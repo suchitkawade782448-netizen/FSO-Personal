@@ -35,6 +35,7 @@ import FilePreviewModal from '@/components/field/FilePreviewModal';
 import ImprovementRegisterPanel from '@/components/field/ImprovementRegisterPanel';
 import RegisterImportModal from '@/components/field/RegisterImportModal';
 import ModalPortal from '@/components/ui/ModalPortal';
+import ThemeSelect, { type ThemeSelectOption } from '@/components/ui/ThemeSelect';
 import { useWorkspaceDrafts, type ReportsTab } from '@/context/WorkspaceContext';
 import { db, formatBytes, formatDisplayDate, getStorageSummary, todayISO } from '@/lib/db';
 import {
@@ -68,6 +69,28 @@ import {
   exportChargeHandoverWorkbook,
   exportMonthlyMisWorkbook,
 } from '@/lib/excelEngine';
+
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+function formatMonthLabel(ym: string): string {
+  const m = ym.match(/^(\d{4})-(\d{2})$/);
+  if (!m) return ym;
+  const idx = Number(m[2]) - 1;
+  return `${MONTH_NAMES[idx] || m[2]} ${m[1]}`;
+}
 
 type MinSampleItem = FssMinSampleItem;
 type PenaltyItem = FssPenaltyItem;
@@ -130,6 +153,42 @@ function ReportsAndBackupInner() {
     if (!selectedBarGroup) return [];
     return files.filter((f) => selectedBarGroup.cats.includes(f.docCategory));
   }, [files, selectedBarGroup]);
+
+  const monthOptions: ThemeSelectOption[] = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const ins of inspections) {
+      const ym = ins.visitDate?.slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) counts.set(ym, (counts.get(ym) || 0) + 1);
+    }
+    for (const smp of samples) {
+      const ym = smp.sampleDate?.slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) counts.set(ym, (counts.get(ym) || 0) + 1);
+    }
+
+    const ymSet = new Set<string>(counts.keys());
+    const [baseY, baseM] = todayISO().slice(0, 7).split('-').map(Number);
+    if (baseY && baseM) {
+      for (let offset = -12; offset <= 12; offset++) {
+        const d = new Date(Date.UTC(baseY, baseM - 1 + offset, 1));
+        const y = d.getUTCFullYear();
+        const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+        ymSet.add(`${y}-${m}`);
+      }
+    }
+    if (/^\d{4}-\d{2}$/.test(selectedMonth)) ymSet.add(selectedMonth);
+
+    return Array.from(ymSet)
+      .sort((a, b) => b.localeCompare(a))
+      .map((ym) => {
+        const c = counts.get(ym) || 0;
+        return {
+          value: ym,
+          label: formatMonthLabel(ym),
+          badge: c > 0 ? String(c) : undefined,
+          badgeTone: c > 0 ? ('brand' as const) : ('default' as const),
+        };
+      });
+  }, [inspections, samples, selectedMonth]);
 
   const misSummary = useMemo(() => {
     const mIns = inspections.filter((i) => i.visitDate.startsWith(selectedMonth));
@@ -501,51 +560,67 @@ function ReportsAndBackupInner() {
 
         {showMisTab && (
           <div className="space-y-4">
-            <section className="no-print bg-surface rounded-2xl border border-line-subtle p-4 sm:p-5 space-y-3">
+            <section className="no-print bg-surface rounded-2xl border border-line-subtle p-3.5 sm:p-5 space-y-3">
               <div className="flex items-center gap-2">
-                <FileSpreadsheet className="w-5 h-5 text-brand" />
-                <h1 className="text-base font-bold text-ink">Monthly MIS Excel, Charge Handover &amp; Printable PDF</h1>
+                <FileSpreadsheet className="w-4 h-4 sm:w-5 sm:h-5 text-brand shrink-0" />
+                <h1 className="text-sm sm:text-base font-bold text-ink">
+                  <span className="sm:hidden">Monthly MIS &amp; PDF Report</span>
+                  <span className="hidden sm:inline">Monthly MIS Excel, Charge Handover &amp; Printable PDF</span>
+                </h1>
               </div>
-              <p className="text-xs text-ink-muted">
+              <p className="hidden sm:block text-xs text-ink-muted">
                 Exports a 4-sheet Monthly MIS Excel workbook or prints the A4 Monthly Performance Summary PDF below, alongside your live Work &amp; Evidence Charts.
               </p>
 
-              <div className="flex flex-wrap items-end gap-2.5 text-xs">
-                <label className="space-y-1">
-                  <span className="font-semibold text-ink-secondary">Select Month</span>
-                  <input
-                    type="month"
+              <div className="space-y-2 sm:space-y-0 sm:flex sm:flex-wrap sm:items-end gap-2.5 text-xs">
+                <div className="space-y-1 w-full sm:w-52 shrink-0">
+                  <span className="font-semibold text-ink-secondary block">Select Month</span>
+                  <ThemeSelect
+                    size="md"
+                    ariaLabel="Select report month"
+                    menuTitle="Select Report Month"
+                    searchable
+                    searchPlaceholder="Search month or year..."
                     value={selectedMonth}
-                    onChange={(e) => setSelectedMonth(e.target.value)}
-                    className="block px-3 py-2 rounded-xl border border-line bg-surface-muted text-ink"
+                    onChange={(val) => setSelectedMonth(val)}
+                    options={monthOptions}
                   />
-                </label>
-                <button
-                  type="button"
-                  disabled={exportingMis}
-                  onClick={handleExportMis}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover disabled:opacity-50 cursor-pointer"
-                >
-                  <Download className="w-4 h-4" />
-                  {exportingMis ? 'Generating...' : 'Export Monthly MIS (.xlsx)'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-semibold bg-brand text-brand-fg hover:bg-brand-hover cursor-pointer"
-                >
-                  <Printer className="w-4 h-4" />
-                  Print Monthly MIS PDF
-                </button>
-                <button
-                  type="button"
-                  disabled={exportingHandover}
-                  onClick={handleExportHandover}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-semibold bg-surface-muted text-ink border border-line hover:opacity-85 disabled:opacity-50 cursor-pointer"
-                >
-                  <Briefcase className="w-4 h-4 text-brand" />
-                  {exportingHandover ? 'Preparing...' : 'Charge Handover Pack (.xlsx)'}
-                </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={exportingMis}
+                    onClick={handleExportMis}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 rounded-xl font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover disabled:opacity-50 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 shrink-0" />
+                    <span className="sm:hidden truncate">{exportingMis ? 'Saving...' : 'MIS Excel'}</span>
+                    <span className="hidden sm:inline">{exportingMis ? 'Generating...' : 'Export Monthly MIS (.xlsx)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 rounded-xl font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4 shrink-0" />
+                    <span className="sm:hidden truncate">Print PDF</span>
+                    <span className="hidden sm:inline">Print Monthly MIS PDF</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between sm:justify-start gap-2 pt-1.5 sm:pt-0 border-t sm:border-t-0 border-line-subtle">
+                  <span className="text-[11px] text-ink-muted sm:hidden">Officer transfer?</span>
+                  <button
+                    type="button"
+                    disabled={exportingHandover}
+                    onClick={handleExportHandover}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-2.5 rounded-xl font-semibold bg-surface-muted text-ink border border-line hover:border-brand disabled:opacity-50 cursor-pointer text-[11px] sm:text-xs"
+                  >
+                    <Briefcase className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-brand shrink-0" />
+                    <span>{exportingHandover ? 'Preparing...' : 'Charge Handover (.xlsx)'}</span>
+                  </button>
+                </div>
               </div>
             </section>
 

@@ -16,6 +16,7 @@ import {
 import DocumentCanvas from '@/components/documents/DocumentCanvas';
 import MarathiTextArea from '@/components/field/MarathiTextArea';
 import ShopPickerCombobox from '@/components/field/ShopPickerCombobox';
+import ThemeSelect from '@/components/ui/ThemeSelect';
 import { useWorkspaceDrafts } from '@/context/WorkspaceContext';
 import { db, formatDisplayDate } from '@/lib/db';
 import { shareOrDownloadFile } from '@/lib/caseExporter';
@@ -113,6 +114,7 @@ function DocumentsStudioInner() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showMoreFso, setShowMoreFso] = useState(false);
+  const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
   const [editMode, setEditMode] = useState(false);
   const [customDraft, setCustomDraft] = useState<{ key: string; model: RenderedDocModel } | null>(null);
 
@@ -388,12 +390,13 @@ function DocumentsStudioInner() {
         </div>
       </div>
 
+      {/* Sticky Top Block: Title + Step Switcher + Shop / Date / Ref */}
       <section
-        className={`no-print lg:col-span-5 lg:h-full lg:flex lg:flex-col lg:min-h-0 fso-card rounded-2xl p-3.5 sm:p-4 space-y-3 ${
+        className={`no-print lg:col-span-5 lg:h-full lg:flex lg:flex-col lg:min-h-0 fso-card rounded-2xl p-3.5 sm:p-4 space-y-2.5 ${
           mobilePreviewOpen ? 'hidden lg:flex' : 'flex flex-col'
         }`}
       >
-        <div className="shrink-0 space-y-2.5">
+        <div className="shrink-0 space-y-2 pb-2.5 border-b border-line-subtle sticky top-[95px] z-10 lg:static bg-surface/95 backdrop-blur-md -mx-3.5 px-3.5 pt-1 -mt-1 lg:mx-0 lg:px-0 lg:pt-0 lg:mt-0 lg:bg-transparent">
           <div>
             <div className="flex items-center gap-2">
               <FileText className="w-5 h-5 text-brand" />
@@ -428,47 +431,48 @@ function DocumentsStudioInner() {
                 </button>
               ))}
           </div>
+
+          {shops.length === 0 ? (
+            <div className="p-2.5 rounded-xl bg-warning-bg border border-warning-border text-[11px] text-warning-ink">
+              No shop added yet — previewing with sample details. Add a shop on <strong>Shop Folders</strong> to auto-fill Shop Name &amp; FSSAI.
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 text-xs p-2.5 rounded-xl bg-surface-muted/60 border border-line-subtle">
+              <ShopPickerCombobox
+                shops={shops}
+                selectedShopId={effectiveShopId}
+                onSelect={(shopId) => {
+                  setSelectedShopId(shopId);
+                  setSelectedSampleId('');
+                }}
+              />
+
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">Date</span>
+                <input
+                  type="date"
+                  value={form.docDate}
+                  onChange={(e) => setForm({ ...form, docDate: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-line bg-surface text-ink"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">Ref / Outward No.</span>
+                <input
+                  type="text"
+                  value={form.refNo}
+                  onChange={(e) => setForm({ ...form, refNo: e.target.value })}
+                  placeholder="e.g., 2026/042"
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-line bg-surface text-ink"
+                />
+              </label>
+            </div>
+          )}
         </div>
 
         <div key={studioStep} className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pane-scroll pr-1 p-0.5 space-y-3.5 fso-tab-enter">
             {studioStep === 1 && (
               <>
-                {shops.length === 0 ? (
-                  <div className="p-2.5 rounded-xl bg-warning-bg border border-warning-border text-[11px] text-warning-ink">
-                    No shop added yet — previewing with sample details. Add a shop on <strong>Shop Folders</strong> to auto-fill Shop Name &amp; FSSAI.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs p-3 rounded-xl bg-surface-muted/60 border border-line-subtle">
-                    <ShopPickerCombobox
-                      shops={shops}
-                      selectedShopId={effectiveShopId}
-                      onSelect={(shopId) => {
-                        setSelectedShopId(shopId);
-                        setSelectedSampleId('');
-                      }}
-                    />
-
-                    <label className="space-y-1">
-                      <span className="font-semibold text-ink-secondary">Date</span>
-                      <input
-                        type="date"
-                        value={form.docDate}
-                        onChange={(e) => setForm({ ...form, docDate: e.target.value })}
-                        className="w-full px-2.5 py-2 rounded-xl border border-line bg-surface text-ink"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-semibold text-ink-secondary">Ref / Outward No.</span>
-                      <input
-                        type="text"
-                        value={form.refNo}
-                        onChange={(e) => setForm({ ...form, refNo: e.target.value })}
-                        placeholder="e.g., 2026/042"
-                        className="w-full px-2.5 py-2 rounded-xl border border-line bg-surface text-ink"
-                      />
-                    </label>
-                  </div>
-                )}
 
                 <div className="space-y-3 text-xs">
                   {/* Only TWO Clean Sections: FSO and FBO */}
@@ -607,20 +611,20 @@ function DocumentsStudioInner() {
               {showSampleFields && (
                 <>
                   {shopSamples.length > 0 && (
-                    <label className="space-y-1">
-                      <span className="font-semibold text-ink-secondary">Auto-Fill from Sample</span>
-                      <select
+                    <div className="space-y-1">
+                      <span className="font-semibold text-ink-secondary block">Auto-Fill from Sample</span>
+                      <ThemeSelect
+                        size="md"
+                        ariaLabel="Auto-Fill from Sample"
+                        menuTitle="Select Linked Sample"
                         value={linkedSample?.id || ''}
-                        onChange={(e) => setSelectedSampleId(e.target.value)}
-                        className="w-full px-2.5 py-2 rounded-lg border border-line bg-surface-muted text-ink"
-                      >
-                        {shopSamples.map((smp) => (
-                          <option key={smp.id} value={smp.id}>
-                            {smp.sampleCode} · {smp.foodItem}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        onChange={(val) => setSelectedSampleId(val)}
+                        options={shopSamples.map((smp) => ({
+                          value: smp.id,
+                          label: `${smp.sampleCode} · ${smp.foodItem}`,
+                        }))}
+                      />
+                    </div>
                   )}
                   <label className="space-y-1">
                     <span className="font-semibold text-ink-secondary">Sample Code</span>
@@ -693,19 +697,22 @@ function DocumentsStudioInner() {
             {showSeizureFields && (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
                 {form.docType === 'seizure_memo' && (
-                  <label className="space-y-1">
-                    <span className="font-semibold text-ink-secondary">Stock Action</span>
-                    <select
+                  <div className="space-y-1">
+                    <span className="font-semibold text-ink-secondary block">Stock Action</span>
+                    <ThemeSelect
+                      size="md"
+                      ariaLabel="Stock Action"
+                      menuTitle="Select Stock Action"
                       value={form.seizureAction}
-                      onChange={(e) =>
-                        setForm({ ...form, seizureAction: e.target.value as 'seized_custody' | 'destroyed_perishable' })
+                      onChange={(val) =>
+                        setForm({ ...form, seizureAction: val as 'seized_custody' | 'destroyed_perishable' })
                       }
-                      className="w-full px-2.5 py-2 rounded-lg border border-line bg-surface-muted text-ink"
-                    >
-                      <option value="seized_custody">Seized &amp; Kept in Safe Custody</option>
-                      <option value="destroyed_perishable">Perishable Unfit — Destroyed on Spot</option>
-                    </select>
-                  </label>
+                      options={[
+                        { value: 'seized_custody', label: 'Seized & Kept in Safe Custody' },
+                        { value: 'destroyed_perishable', label: 'Perishable Unfit — Destroyed on Spot' },
+                      ]}
+                    />
+                  </div>
                 )}
                 <label className={`space-y-1 ${form.docType === 'seizure_memo' ? 'sm:col-span-2' : 'sm:col-span-3'}`}>
                   <span className="font-semibold text-ink-secondary">Seized / Destroyed Stock Details (Item, Qty, Value)</span>
@@ -798,112 +805,138 @@ function DocumentsStudioInner() {
 
             {studioStep === 3 && (
               <>
-            <div className="p-3 rounded-xl bg-surface-muted border border-line-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-              <div className="space-y-0.5">
-                <div className="font-semibold text-ink">
-                  Template Source:{' '}
-                  <span className="text-brand-ink">
-                    {customTemplate
-                      ? `Custom Office Template (${customTemplate.fileName})`
-                      : activeDocDef?.realTemplateUrl
-                      ? `Official FDA Word Template (${activeDocDef.realTemplateUrl.split('/').pop()})`
-                      : 'Built-In Standard Format'}
-                  </span>
-                </div>
-                <div className="text-[11px] text-ink-muted">
-                  Placeholders supported in custom <code>.docx</code>: <code>{'{shopName}'}</code>, <code>{'{fssaiNo}'}</code>,{' '}
-                  <code>{'{ownerName}'}</code>, <code>{'{address}'}</code>, <code>{'{date}'}</code>, <code>{'{officerName}'}</code>,{' '}
-                  <code>{'{defects}'}</code>, <code>{'{sampleCode}'}</code>, <code>{'{pancha1}'}</code>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => templateInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-surface border border-line font-semibold text-ink hover:opacity-85 cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  Upload .docx Template
-                </button>
-                <input ref={templateInputRef} type="file" accept=".docx" onChange={handleUploadCustomTemplate} className="hidden" />
-                {customTemplate && (
+                {statusMsg && (
+                  <div className="p-3 rounded-xl bg-success-bg border border-success-border text-xs text-success-ink flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{statusMsg}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={handleRemoveCustomTemplate}
-                    className="p-1.5 rounded-lg border border-line text-danger-ink hover:bg-danger-bg cursor-pointer"
-                    title="Remove custom template"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Printer className="w-4 h-4" />
+                    Print / Save Marathi PDF
                   </button>
-                )}
-              </div>
-            </div>
-
-            <div className="p-2.5 rounded-xl bg-surface-muted border border-line-subtle space-y-1.5 text-[11px]">
-              <div className="font-semibold text-ink-secondary">
-                Download Starter Office Templates (<code>.docx</code> — edit in Word &amp; re-upload above):
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  ['Non-Compliance (.docx)', '/templates/Non_Compliance_Report_Template.docx'],
-                  ['Sec 32 Notice (.docx)', '/templates/Sec32_Improvement_Notice_Template.docx'],
-                  ['Panchnama (.docx)', '/templates/Panchnama_Marathi_English_Template.docx'],
-                  ['Form V-A (.docx)', '/templates/Form_VA_Sampling_Notice_Template.docx'],
-                  ['Complaint Resolution (.docx)', '/templates/01_Complaint_Resolution_Letter.docx'],
-                  ['Inspection Report 116 (.docx)', '/templates/02_Inspection_Report_116_Marks.docx'],
-                  ['Form V-A Official (.docx)', '/templates/03_Form_VA_Sampling_Notice.docx'],
-                  ['Vendor Notice (.docx)', '/templates/04_Notice_Vendor_Disclosure.docx'],
-                  ['Cash Memo (.docx)', '/templates/05_Cash_Memo.docx'],
-                  ['Seizure Memo Form II (.docx)', '/templates/06_Seizure_Memo_Form_II.docx'],
-                  ['Order of Seizure Form III (.docx)', '/templates/07_Order_of_Seizure_Form_III.docx'],
-                ].map(([label, href]) => (
-                  <a
-                    key={href}
-                    href={href}
-                    download
-                    className="px-2 py-1 rounded-lg bg-surface border border-line text-brand-ink font-semibold hover:border-brand"
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleDownloadDocx(false)}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
                   >
-                    &darr; {label}
-                  </a>
-                ))}
-              </div>
-            </div>
+                    <Download className="w-4 h-4" />
+                    Download Word (.docx)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || !selectedShop}
+                    onClick={() => handleDownloadDocx(true)}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold bg-success-solid text-brand-fg hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                  >
+                    <FolderPlus className="w-4 h-4" />
+                    Save .docx to Shop Folder
+                  </button>
+                </div>
 
-            {statusMsg && (
-              <div className="p-3 rounded-xl bg-success-bg border border-success-border text-xs text-success-ink flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>{statusMsg}</span>
-              </div>
-            )}
+                {/* Collapsible Custom / Starter Word Templates (keeps Step 3 clean on mobile) */}
+                <div className="rounded-xl border border-line-subtle bg-surface-muted/70 overflow-hidden text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setShowTemplatesDrawer((prev) => !prev)}
+                    aria-expanded={showTemplatesDrawer}
+                    className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-surface-muted cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-ink-secondary">
+                      <FileText className="w-3.5 h-3.5 text-brand shrink-0" />
+                      <span>
+                        {customTemplate
+                          ? `Custom Template: ${customTemplate.fileName}`
+                          : 'Custom & Starter Word Templates (.docx)'}
+                      </span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-brand shrink-0">
+                      {showTemplatesDrawer ? 'Hide' : 'Options'}
+                    </span>
+                  </button>
 
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover cursor-pointer"
-              >
-                <Printer className="w-4 h-4" />
-                Print / Save Marathi PDF
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => handleDownloadDocx(false)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                Download Word (.docx)
-              </button>
-              <button
-                type="button"
-                disabled={busy || !selectedShop}
-                onClick={() => handleDownloadDocx(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-success-solid text-brand-fg hover:opacity-90 disabled:opacity-50 cursor-pointer"
-              >
-                <FolderPlus className="w-4 h-4" />
-                Save .docx to Shop Folder
-              </button>
-            </div>
+                  {showTemplatesDrawer && (
+                    <div className="p-3 pt-2 border-t border-line-subtle space-y-3">
+                      <div className="p-2.5 rounded-xl bg-surface border border-line-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <div className="font-semibold text-ink">
+                            Template Source:{' '}
+                            <span className="text-brand-ink">
+                              {customTemplate
+                                ? `Custom Office Template (${customTemplate.fileName})`
+                                : activeDocDef?.realTemplateUrl
+                                ? `Official FDA Word Template (${activeDocDef.realTemplateUrl.split('/').pop()})`
+                                : 'Built-In Standard Format'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-ink-muted">
+                            Placeholders in custom <code>.docx</code>: <code>{'{shopName}'}</code>, <code>{'{fssaiNo}'}</code>,{' '}
+                            <code>{'{ownerName}'}</code>, <code>{'{address}'}</code>, <code>{'{date}'}</code>, <code>{'{officerName}'}</code>,{' '}
+                            <code>{'{defects}'}</code>, <code>{'{sampleCode}'}</code>, <code>{'{pancha1}'}</code>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => templateInputRef.current?.click()}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-surface-muted border border-line font-semibold text-ink hover:border-brand cursor-pointer"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            Upload .docx
+                          </button>
+                          <input ref={templateInputRef} type="file" accept=".docx" onChange={handleUploadCustomTemplate} className="hidden" />
+                          {customTemplate && (
+                            <button
+                              type="button"
+                              onClick={handleRemoveCustomTemplate}
+                              className="p-1.5 rounded-lg border border-line text-danger-ink hover:bg-danger-bg cursor-pointer"
+                              title="Remove custom template"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5 text-[11px]">
+                        <div className="font-semibold text-ink-secondary">
+                          Starter Office Templates (<code>.docx</code> — edit in Word &amp; re-upload above):
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            ['Non-Compliance (.docx)', '/templates/Non_Compliance_Report_Template.docx'],
+                            ['Sec 32 Notice (.docx)', '/templates/Sec32_Improvement_Notice_Template.docx'],
+                            ['Panchnama (.docx)', '/templates/Panchnama_Marathi_English_Template.docx'],
+                            ['Form V-A (.docx)', '/templates/Form_VA_Sampling_Notice_Template.docx'],
+                            ['Complaint Resolution (.docx)', '/templates/01_Complaint_Resolution_Letter.docx'],
+                            ['Inspection Report 116 (.docx)', '/templates/02_Inspection_Report_116_Marks.docx'],
+                            ['Form V-A Official (.docx)', '/templates/03_Form_VA_Sampling_Notice.docx'],
+                            ['Vendor Notice (.docx)', '/templates/04_Notice_Vendor_Disclosure.docx'],
+                            ['Cash Memo (.docx)', '/templates/05_Cash_Memo.docx'],
+                            ['Seizure Memo Form II (.docx)', '/templates/06_Seizure_Memo_Form_II.docx'],
+                            ['Order of Seizure Form III (.docx)', '/templates/07_Order_of_Seizure_Form_III.docx'],
+                          ].map(([label, href]) => (
+                            <a
+                              key={href}
+                              href={href}
+                              download
+                              className="px-2 py-1 rounded-lg bg-surface border border-line text-brand-ink font-semibold hover:border-brand"
+                            >
+                              &darr; {label}
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 <div className="flex justify-start pt-1">
                   <button

@@ -10,6 +10,7 @@ import { createCaseFromFailedSample } from '@/lib/caseActions';
 import { changeSampleStatus } from '@/lib/fileActions';
 import type { SampleRecord, SampleStatus, SampleType } from '@/lib/types';
 import ModalPortal from '@/components/ui/ModalPortal';
+import ThemeSelect from '@/components/ui/ThemeSelect';
 
 export default function SamplesPage() {
   const router = useRouter();
@@ -202,19 +203,24 @@ export default function SamplesPage() {
                       {smp.sampleType === 'statutory' ? 'Statutory / Enforcement' : 'Surveillance'}
                     </span>
                   </div>
-                  <select
+                  <ThemeSelect
+                    size="xs"
+                    align="right"
+                    ariaLabel={`Sample ${smp.sampleCode} status`}
+                    menuTitle="Sample Status"
                     value={smp.status}
-                    onChange={(e) => updateSampleStatus(smp.id, e.target.value as SampleStatus)}
-                    className="px-2.5 py-1 rounded-lg border border-line bg-surface-muted font-semibold text-ink"
-                  >
-                    <option value="lifted">Lifted (Dispatch Due)</option>
-                    <option value="dispatched">Dispatched to Lab &amp; DO</option>
-                    <option value="lab_received">Lab Report Received</option>
-                    <option value="safe">Safe (Closed)</option>
-                    <option value="substandard">Substandard (AO Sec 68)</option>
-                    <option value="misbranded">Misbranded (AO Sec 68)</option>
-                    <option value="unsafe">Unsafe (Court)</option>
-                  </select>
+                    onChange={(val) => updateSampleStatus(smp.id, val as SampleStatus)}
+                    className="w-full sm:w-auto sm:min-w-[185px]"
+                    options={[
+                      { value: 'lifted', label: 'Lifted (Dispatch Due)', badgeTone: 'warning' },
+                      { value: 'dispatched', label: 'Dispatched to Lab & DO' },
+                      { value: 'lab_received', label: 'Lab Report Received' },
+                      { value: 'safe', label: 'Safe (Closed)', badgeTone: 'success' },
+                      { value: 'substandard', label: 'Substandard (AO Sec 68)', badgeTone: 'danger' },
+                      { value: 'misbranded', label: 'Misbranded (AO Sec 68)', badgeTone: 'danger' },
+                      { value: 'unsafe', label: 'Unsafe (Court)', badgeTone: 'danger' },
+                    ]}
+                  />
                 </div>
 
                 <div className="text-ink-secondary flex flex-wrap gap-3">
@@ -317,21 +323,37 @@ export default function SamplesPage() {
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-              <label className="space-y-1 sm:col-span-2">
-                <span className="font-semibold text-ink-secondary">Shop / FBO *</span>
-                <select required value={shopId} onChange={(e) => setShopId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink">
-                  {shops.map((s) => (
-                    <option key={s.id} value={s.id}>{s.shopName}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span className="font-semibold text-ink-secondary">Sample Type</span>
-                <select value={sampleType} onChange={(e) => setSampleType(e.target.value as SampleType)} className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink">
-                  <option value="statutory">Statutory (Sec 47 - 4 Parts) / Enforcement</option>
-                  <option value="surveillance">Surveillance (Monitoring)</option>
-                </select>
-              </label>
+              <div className="space-y-1 sm:col-span-2">
+                <span className="font-semibold text-ink-secondary block">Shop / FBO *</span>
+                <ThemeSelect
+                  size="md"
+                  ariaLabel="Select Shop / FBO"
+                  menuTitle="Select Shop / FBO"
+                  searchable
+                  searchPlaceholder="Search shop name or FSSAI..."
+                  value={shopId}
+                  onChange={(val) => setShopId(val)}
+                  options={shops.map((s) => ({
+                    value: s.id,
+                    label: s.shopName,
+                    description: s.fssaiNo ? `FSSAI: ${s.fssaiNo}` : s.wardArea || undefined,
+                  }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <span className="font-semibold text-ink-secondary block">Sample Type</span>
+                <ThemeSelect
+                  size="md"
+                  ariaLabel="Sample Type"
+                  menuTitle="Sample Type"
+                  value={sampleType}
+                  onChange={(val) => setSampleType(val as SampleType)}
+                  options={[
+                    { value: 'statutory', label: 'Statutory (Sec 47 - 4 Parts) / Enforcement' },
+                    { value: 'surveillance', label: 'Surveillance (Monitoring)' },
+                  ]}
+                />
+              </div>
               <label className="space-y-1">
                 <span className="font-semibold text-ink-secondary">Date Lifted</span>
                 <input type="date" value={sampleDate} onChange={(e) => setSampleDate(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink" />

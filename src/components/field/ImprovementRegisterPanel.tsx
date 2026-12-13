@@ -19,6 +19,7 @@ import AssigneeSelect from '@/components/field/AssigneeSelect';
 import CombinedReportPreviewModal from '@/components/field/CombinedReportPreviewModal';
 import FilePreviewModal from '@/components/field/FilePreviewModal';
 import RegisterRowEditorModal from '@/components/field/RegisterRowEditorModal';
+import ThemeSelect from '@/components/ui/ThemeSelect';
 import { formatDisplayDate, todayISO } from '@/lib/db';
 import type { RegisterStage } from '@/lib/registerParser';
 import {
@@ -315,11 +316,11 @@ export default function ImprovementRegisterPanel({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center">
             <button
               type="button"
               onClick={() => setEditorTarget({ mode: 'new' })}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer"
+              className="inline-flex items-center justify-center gap-1 px-2.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 text-brand" />
               Add Row
@@ -328,7 +329,7 @@ export default function ImprovementRegisterPanel({
               <button
                 type="button"
                 onClick={onTriggerUploadRegister}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5 text-brand" />
                 Upload Excel
@@ -338,7 +339,7 @@ export default function ImprovementRegisterPanel({
               <button
                 type="button"
                 onClick={() => setPreviewExcelFile(registerExcelFiles[0])}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer"
                 title={`View/Edit ${registerExcelFiles[0].fileName}`}
               >
                 <ExternalLink className="w-3.5 h-3.5 text-brand" />
@@ -359,7 +360,7 @@ export default function ImprovementRegisterPanel({
                         : 'pending',
                 })
               }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="sm:hidden">Report</span>
@@ -477,48 +478,87 @@ export default function ImprovementRegisterPanel({
               mobileFiltersOpen ? 'grid grid-cols-1 gap-2 w-full' : 'hidden'
             } sm:flex sm:flex-wrap sm:items-center sm:gap-2`}
           >
-            <select
-              aria-label="Filter by notice stage"
+            <ThemeSelect
+              size="sm"
+              ariaLabel="Filter by notice stage"
+              menuTitle="Notice Stage Filter"
               value={stageFilter}
-              onChange={(e) => setStageFilter(e.target.value as StageFilter)}
-              className="px-2.5 py-1.5 rounded-xl border border-line bg-surface-muted text-ink text-xs font-medium focus:outline-none focus:border-brand cursor-pointer"
-            >
-              <option value="all_pending">Stage: All Pending ({stageCounts.pending})</option>
-              <option value="reply_received_reinspection_due">
-                Reply Recvd → Re-Inspect ({stageCounts.reply_received_reinspection_due})
-              </option>
-              <option value="notice_pending">Notice Pending ({stageCounts.notice_pending})</option>
-              <option value="notice_issued_waiting_reply">
-                Waiting Reply ({stageCounts.notice_issued_waiting_reply})
-              </option>
-              <option value="followup_done_pending_close">
-                Close on FoSCoS ({stageCounts.followup_done_pending_close})
-              </option>
-              <option value="completed_closed">Completed ({stageCounts.completed_closed})</option>
-              <option value="all">All Stages ({stageCounts.total})</option>
-              {stageCounts.warnings > 0 && (
-                <option value="warnings">Check Dates ({stageCounts.warnings})</option>
-              )}
-            </select>
+              onChange={(val) => setStageFilter(val as StageFilter)}
+              className="w-full sm:w-auto sm:min-w-[185px]"
+              options={[
+                { value: 'all_pending', label: 'Stage: All Pending', badge: String(stageCounts.pending) },
+                {
+                  value: 'reply_received_reinspection_due',
+                  label: 'Reply Recvd → Re-Inspect',
+                  badge: String(stageCounts.reply_received_reinspection_due),
+                  badgeTone: 'brand',
+                },
+                { value: 'notice_pending', label: 'Notice Pending', badge: String(stageCounts.notice_pending) },
+                {
+                  value: 'notice_issued_waiting_reply',
+                  label: 'Waiting Reply',
+                  badge: String(stageCounts.notice_issued_waiting_reply),
+                },
+                {
+                  value: 'followup_done_pending_close',
+                  label: 'Close on FoSCoS',
+                  badge: String(stageCounts.followup_done_pending_close),
+                },
+                {
+                  value: 'completed_closed',
+                  label: 'Completed',
+                  badge: String(stageCounts.completed_closed),
+                  badgeTone: 'success',
+                },
+                { value: 'all', label: 'All Stages', badge: String(stageCounts.total) },
+                ...(stageCounts.warnings > 0
+                  ? [
+                      {
+                        value: 'warnings',
+                        label: 'Check Dates',
+                        badge: String(stageCounts.warnings),
+                        badgeTone: 'warning' as const,
+                      },
+                    ]
+                  : []),
+              ]}
+            />
 
-            <select
-              aria-label="Filter by FSO officer"
+            <ThemeSelect
+              size="sm"
+              ariaLabel="Filter by FSO officer"
+              menuTitle="Filter by FSO Officer"
               value={officerFilter}
-              onChange={(e) => setOfficerFilter(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl border border-line bg-surface-muted text-ink text-xs font-medium focus:outline-none focus:border-brand cursor-pointer"
-            >
-              <option value="my">FSO: My &amp; Tagged ({myScopeCount})</option>
-              {blankFsoRows.length > 0 && (
-                <option value="unassigned">⚠ Needs FSO Name ({blankFsoRows.length})</option>
-              )}
-              <option value="tagged_to_me">Claimed from Others ({claimedCount})</option>
-              <option value="all">All Zone ({enriched.length})</option>
-              {detectedOfficers.map((o) => (
-                <option key={o.name} value={o.name}>
-                  {o.name} ({o.count})
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setOfficerFilter(val)}
+              className="w-full sm:w-auto sm:min-w-[175px]"
+              options={[
+                {
+                  value: 'my',
+                  label: activeOfficer ? `FSO: ${activeOfficer}` : 'FSO: My & Tagged',
+                  badge: String(myScopeCount),
+                  badgeTone: 'brand',
+                },
+                ...(blankFsoRows.length > 0
+                  ? [
+                      {
+                        value: 'unassigned',
+                        label: 'Needs FSO Name',
+                        badge: String(blankFsoRows.length),
+                        badgeTone: 'warning' as const,
+                      },
+                    ]
+                  : []),
+                { value: 'tagged_to_me', label: 'Claimed from Others', badge: String(claimedCount) },
+                { value: 'all', label: 'All Zone', badge: String(enriched.length) },
+                ...detectedOfficers
+                  .filter((o) => !activeKey || normalizeOfficerKey(o.name) !== activeKey)
+                  .map((o) => ({
+                    value: o.name,
+                    label: o.name,
+                    badge: String(o.count),
+                  })),
+              ]}
+            />
           </div>
 
           <div className="relative flex-1 min-w-[180px]">

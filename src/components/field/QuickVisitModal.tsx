@@ -5,6 +5,7 @@ import { CheckCircle2, Plus, Store, X } from 'lucide-react';
 import MarathiTextArea from '@/components/field/MarathiTextArea';
 import ShopPickerCombobox from '@/components/field/ShopPickerCombobox';
 import ModalPortal from '@/components/ui/ModalPortal';
+import ThemeSelect from '@/components/ui/ThemeSelect';
 import { addDaysISO, db, todayISO, uid } from '@/lib/db';
 import { findMatchingShop } from '@/lib/fileExtractor';
 import type { FboShop, InspectionRecord, VisitOutcome } from '@/lib/types';
@@ -266,36 +267,40 @@ export function VisitEntryForm({
               className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
             />
           </label>
-          <label className="space-y-1 block">
-            <span className="font-semibold text-ink-secondary">Visit Type</span>
-            <select
+          <div className="space-y-1 block">
+            <span className="font-semibold text-ink-secondary block">Visit Type</span>
+            <ThemeSelect
+              size="md"
               value={visitType}
-              onChange={(e) => setVisitType(e.target.value as typeof visitType)}
-              className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
-            >
-              <option value="routine">Routine Inspection</option>
-              <option value="pre_license">FoSCoS Pre-License Check</option>
-              <option value="complaint">Citizen Complaint</option>
-              <option value="drive">Special Drive (Festival / Milk / Gutka)</option>
-              <option value="reinspection">Re-Inspection</option>
-            </select>
-          </label>
+              onChange={(val) => setVisitType(val as typeof visitType)}
+              menuTitle="Visit Type"
+              options={[
+                { value: 'routine', label: 'Routine Inspection' },
+                { value: 'pre_license', label: 'FoSCoS Pre-License Check' },
+                { value: 'complaint', label: 'Citizen Complaint' },
+                { value: 'drive', label: 'Special Drive (Festival / Milk / Gutka)' },
+                { value: 'reinspection', label: 'Re-Inspection' },
+              ]}
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <label className="space-y-1 block">
-            <span className="font-semibold text-ink-secondary">Outcome</span>
-            <select
+          <div className="space-y-1 block">
+            <span className="font-semibold text-ink-secondary block">Outcome</span>
+            <ThemeSelect
+              size="md"
               value={outcome}
-              onChange={(e) => setOutcome(e.target.value as VisitOutcome)}
-              className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
-            >
-              <option value="clean">Clean / No Notice Issued</option>
-              <option value="notice_sec32">Improvement Notice (Sec 32)</option>
-              <option value="sample_taken">Sample Lifted (Sec 47)</option>
-              <option value="panchnama_seizure">Panchnama / Seizure</option>
-            </select>
-          </label>
+              onChange={(val) => setOutcome(val as VisitOutcome)}
+              menuTitle="Inspection Outcome"
+              options={[
+                { value: 'clean', label: 'Clean / No Notice Issued' },
+                { value: 'notice_sec32', label: 'Improvement Notice (Sec 32)' },
+                { value: 'sample_taken', label: 'Sample Lifted (Sec 47)' },
+                { value: 'panchnama_seizure', label: 'Panchnama / Seizure' },
+              ]}
+            />
+          </div>
 
           {outcome === 'notice_sec32' ? (
             <label className="space-y-1 block">

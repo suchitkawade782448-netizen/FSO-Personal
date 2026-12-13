@@ -26,6 +26,7 @@ import ImprovementRegisterPanel from '@/components/field/ImprovementRegisterPane
 import QuickVisitModal from '@/components/field/QuickVisitModal';
 import RegisterImportModal from '@/components/field/RegisterImportModal';
 import ModalPortal from '@/components/ui/ModalPortal';
+import ThemeSelect from '@/components/ui/ThemeSelect';
 import { useWorkspaceDrafts, type FbosFilterTab } from '@/context/WorkspaceContext';
 import { db, formatBytes, formatDisplayDate, uid } from '@/lib/db';
 import { exportShopCaseZip } from '@/lib/caseExporter';
@@ -747,27 +748,51 @@ function FbosCabinetInner() {
                 />
               </div>
 
-              <select
-                aria-label="Filter shops by FSO officer"
+              <ThemeSelect
+                size="sm"
+                align="right"
+                ariaLabel="Filter shops by FSO officer"
+                menuTitle="Filter by FSO Officer"
                 value={officerFilter}
-                onChange={(e) => setOfficerFilterOverride(e.target.value)}
-                className="max-w-[140px] sm:max-w-none px-2 py-1.5 rounded-xl border border-line bg-surface-muted text-ink text-[11px] sm:text-xs font-semibold focus:outline-none focus:border-brand cursor-pointer shrink-0"
-              >
-                {myOfficerName && (
-                  <option value="my">{myOfficerName} ({officerCounts.myCount})</option>
-                )}
-                {blankOfficerShops.length > 0 && (
-                  <option value="unassigned">
-                    ⚠ Blank FSO ({blankOfficerShops.length})
-                  </option>
-                )}
-                <option value="all">All Zone ({shops.length})</option>
-                {officerCounts.byOfficer.map((o) => (
-                  <option key={o.name} value={o.name}>
-                    {o.name} ({o.count})
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setOfficerFilterOverride(val)}
+                className="max-w-[165px] sm:max-w-[215px] shrink-0"
+                options={[
+                  ...(myOfficerName
+                    ? [
+                        {
+                          value: 'my',
+                          label: myOfficerName,
+                          badge: String(officerCounts.myCount),
+                          badgeTone: 'brand' as const,
+                        },
+                      ]
+                    : []),
+                  ...(blankOfficerShops.length > 0
+                    ? [
+                        {
+                          value: 'unassigned',
+                          label: 'Blank FSO Name',
+                          badge: String(blankOfficerShops.length),
+                          badgeTone: 'warning' as const,
+                        },
+                      ]
+                    : []),
+                  {
+                    value: 'all',
+                    label: 'All Zone',
+                    badge: String(shops.length),
+                  },
+                  ...officerCounts.byOfficer
+                    .filter(
+                      (o) => !myOfficerName || normalizeOfficerKey(o.name) !== normalizeOfficerKey(myOfficerName)
+                    )
+                    .map((o) => ({
+                      value: o.name,
+                      label: o.name,
+                      badge: String(o.count),
+                    })),
+                ]}
+              />
             </div>
 
             <div className="grid grid-cols-3 lg:flex items-center gap-1 p-1 rounded-xl bg-surface-muted border border-line-subtle text-[11px]">
@@ -972,72 +997,80 @@ function FbosCabinetInner() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                  <AssigneeSelect
-                    compact
-                    currentAssignee={getEffectiveShopOfficer(selectedShop)}
-                    originalAssignee={
-                      isBlankOfficerName(selectedShop.assignedFsoName) ? '' : selectedShop.assignedFsoName
-                    }
-                    myOfficerName={myOfficerName}
-                    knownOfficers={knownOfficers}
-                    onAssign={(name) => tagShopToOfficer(selectedShop.id, name, 'Assigned in Shop Folder')}
-                    onRevert={() => untagShopFromOfficer(selectedShop.id)}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => openEditShopModal(selectedShop)}
-                    title="Edit shop details"
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-surface-muted text-ink border border-line hover:border-brand cursor-pointer"
-                  >
-                    <Pencil className="w-3 h-3" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteShop(selectedShop.id)}
-                    title="Delete shop folder"
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                      confirmDeleteShopId === selectedShop.id
-                        ? 'bg-danger-solid text-white border-danger-solid'
-                        : 'bg-surface-muted text-danger-ink border-line hover:bg-danger-bg'
-                    }`}
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    {confirmDeleteShopId === selectedShop.id ? 'Confirm Delete' : 'Delete'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setUploadPanelOpen((v) => !v)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                      uploadPanelOpen
-                        ? 'bg-brand text-brand-fg border-brand'
-                        : 'bg-brand-soft text-brand-ink border-brand-border hover:opacity-90'
-                    }`}
-                  >
-                    <Upload className="w-3 h-3" />
-                    {uploadPanelOpen ? 'Close Upload' : 'Upload File'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingVisit(null);
-                      setVisitModalOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover cursor-pointer"
-                  >
-                    <ClipboardCheck className="w-3 h-3" />
-                    Log Visit
-                  </button>
-                  <button
-                    type="button"
-                    disabled={exportingZip || (selectedFiles.length === 0 && selectedInspections.length === 0)}
-                    onClick={handleExportZip}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-40 cursor-pointer"
-                  >
-                    <Archive className="w-3 h-3" />
-                    {exportingZip ? 'Zipping...' : 'Export Case ZIP'}
-                  </button>
+                <div className="space-y-2 pt-0.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <AssigneeSelect
+                      compact
+                      currentAssignee={getEffectiveShopOfficer(selectedShop)}
+                      originalAssignee={
+                        isBlankOfficerName(selectedShop.assignedFsoName) ? '' : selectedShop.assignedFsoName
+                      }
+                      myOfficerName={myOfficerName}
+                      knownOfficers={knownOfficers}
+                      onAssign={(name) => tagShopToOfficer(selectedShop.id, name, 'Assigned in Shop Folder')}
+                      onRevert={() => untagShopFromOfficer(selectedShop.id)}
+                    />
+                    <div className="inline-flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openEditShopModal(selectedShop)}
+                        title="Edit shop details"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-surface-muted text-ink border border-line hover:border-brand cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteShop(selectedShop.id)}
+                        title="Delete shop folder"
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                          confirmDeleteShopId === selectedShop.id
+                            ? 'bg-danger-solid text-white border-danger-solid'
+                            : 'bg-surface-muted text-danger-ink border-line hover:bg-danger-bg'
+                        }`}
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        {confirmDeleteShopId === selectedShop.id ? 'Confirm Delete' : 'Delete'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setUploadPanelOpen((v) => !v)}
+                      className={`hidden sm:inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold border cursor-pointer transition-colors ${
+                        uploadPanelOpen
+                          ? 'bg-brand text-brand-fg border-brand shadow-xs'
+                          : 'bg-brand-soft text-brand-ink border-brand-border hover:opacity-90'
+                      }`}
+                    >
+                      <Upload className="w-3.5 h-3.5 shrink-0" />
+                      <span>{uploadPanelOpen ? 'Close Upload' : 'Upload File'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingVisit(null);
+                        setVisitModalOpen(true);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-xl text-[11px] font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover shadow-xs cursor-pointer"
+                    >
+                      <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span>Log Visit</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={exportingZip || (selectedFiles.length === 0 && selectedInspections.length === 0)}
+                      onClick={handleExportZip}
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-xl text-[11px] font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Archive className="w-3.5 h-3.5 shrink-0" />
+                      <span className="sm:hidden">{exportingZip ? 'Zipping...' : 'Case ZIP'}</span>
+                      <span className="hidden sm:inline">{exportingZip ? 'Zipping...' : 'Export Case ZIP'}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1220,11 +1253,11 @@ function FbosCabinetInner() {
                     ) : (
                       selectedInspections.map((ins) => (
                         <div key={ins.id} className="fso-row-card p-3 rounded-xl bg-surface-muted border border-line-subtle space-y-1.5 text-xs">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                             <span className="font-bold text-ink">
                               {formatDisplayDate(ins.visitDate)} · {ins.visitType.replace('_', ' ')} ({ins.outcome.replace('_', ' ')})
                             </span>
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
                               {ins.outcome === 'notice_sec32' && !ins.answersReceivedDate && !ins.reinspectionCompletedDate && (
                                 <button
                                   type="button"

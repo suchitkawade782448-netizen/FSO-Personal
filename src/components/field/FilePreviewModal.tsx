@@ -23,6 +23,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import ModalPortal from '@/components/ui/ModalPortal';
+import ThemeSelect from '@/components/ui/ThemeSelect';
 import { downloadBlob, shareOrDownloadFile } from '@/lib/caseExporter';
 import { db, formatBytes } from '@/lib/db';
 import { buildWorkbookBlobFromRows } from '@/lib/excelEngine';
@@ -578,15 +579,15 @@ function FilePreviewBody({
                     <FileSpreadsheet className="w-4 h-4 text-brand" />
                     <span className="font-bold text-ink">Interactive Spreadsheet Editor</span>
                     {sheetNames.length > 1 && (
-                      <select
+                      <ThemeSelect
+                        size="xs"
+                        ariaLabel="Select worksheet tab"
+                        menuTitle="Select Worksheet"
                         value={activeSheetName}
-                        onChange={(e) => setActiveSheetName(e.target.value)}
-                        className="px-2 py-1 rounded-lg border border-line bg-surface text-ink text-[11px]"
-                      >
-                        {sheetNames.map((n) => (
-                          <option key={n} value={n}>{n}</option>
-                        ))}
-                      </select>
+                        onChange={(val) => setActiveSheetName(val)}
+                        className="min-w-[120px]"
+                        options={sheetNames.map((n) => ({ value: n, label: n }))}
+                      />
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -755,37 +756,42 @@ function FilePreviewBody({
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <label className="space-y-0.5">
-                  <span className="text-[10px] font-semibold text-ink-muted">Assigned Shop</span>
-                  <select
+                <div className="space-y-0.5">
+                  <span className="text-[10px] font-semibold text-ink-muted block">Assigned Shop</span>
+                  <ThemeSelect
+                    size="sm"
+                    ariaLabel="Assigned Shop"
+                    menuTitle="Assign Shop Folder"
+                    searchable
+                    searchPlaceholder="Search shop name or FSSAI..."
                     value={assignedShopId}
-                    onChange={(e) => setAssignedShopId(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface text-ink"
-                  >
-                    <option value="">Unfiled Inbox (Not linked to a shop)</option>
-                    {shops.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.shopName} {s.fssaiNo ? `(${s.fssaiNo})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    onChange={(val) => setAssignedShopId(val)}
+                    options={[
+                      { value: '', label: 'Unfiled Inbox (Not linked to a shop)' },
+                      ...shops.map((s) => ({
+                        value: s.id,
+                        label: s.shopName,
+                        description: s.fssaiNo ? `FSSAI: ${s.fssaiNo}` : s.wardArea || undefined,
+                      })),
+                    ]}
+                  />
+                </div>
 
-                <label className="space-y-0.5">
-                  <span className="text-[10px] font-semibold text-ink-muted">Document Type</span>
-                  <select
+                <div className="space-y-0.5">
+                  <span className="text-[10px] font-semibold text-ink-muted block">Document Type</span>
+                  <ThemeSelect
+                    size="sm"
+                    ariaLabel="Document Type"
+                    menuTitle="Document Type"
+                    searchable
                     value={docCategory}
-                    onChange={(e) => setDocCategory(e.target.value as DocCategory)}
-                    aria-label="Document Type"
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface text-ink"
-                  >
-                    {DOC_CATEGORY_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    onChange={(val) => setDocCategory(val as DocCategory)}
+                    options={DOC_CATEGORY_OPTIONS.map((opt) => ({
+                      value: opt.id,
+                      label: opt.label,
+                    }))}
+                  />
+                </div>
 
                 <label className="space-y-0.5">
                   <span className="text-[10px] font-semibold text-ink-muted">Document / Visit Date</span>

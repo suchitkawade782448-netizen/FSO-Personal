@@ -10,6 +10,7 @@ import { createCaseRecord, updateCaseRecord } from '@/lib/caseActions';
 import { downloadCalendarEventIcs } from '@/lib/caseExporter';
 import type { LegalCaseRecord } from '@/lib/types';
 import ModalPortal from '@/components/ui/ModalPortal';
+import ThemeSelect from '@/components/ui/ThemeSelect';
 
 const CASE_TYPE_LABELS: Record<LegalCaseRecord['caseType'], string> = {
   ao_sec68: 'AO Adjudication (Sec 68)',
@@ -156,17 +157,19 @@ export default function CasesPage() {
                     )}
                   </div>
 
-                  <select
+                  <ThemeSelect
+                    size="xs"
+                    align="right"
+                    ariaLabel={`Case status for ${shop?.shopName || 'shop'}`}
+                    menuTitle="Case Status"
                     value={c.status}
-                    onChange={(e) => updateCaseRecord(c.id, { status: e.target.value as LegalCaseRecord['status'] })}
-                    className="px-2.5 py-1.5 rounded-lg border border-line bg-surface-muted font-semibold text-ink"
-                  >
-                    {(Object.keys(CASE_STATUS_LABELS) as LegalCaseRecord['status'][]).map((st) => (
-                      <option key={st} value={st}>
-                        {CASE_STATUS_LABELS[st]}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => updateCaseRecord(c.id, { status: val as LegalCaseRecord['status'] })}
+                    className="w-full sm:w-auto sm:min-w-[180px]"
+                    options={(Object.keys(CASE_STATUS_LABELS) as LegalCaseRecord['status'][]).map((st) => ({
+                      value: st,
+                      label: CASE_STATUS_LABELS[st],
+                    }))}
+                  />
                 </div>
 
                 {c.notes && <p className="text-ink-secondary">{c.notes}</p>}
@@ -276,32 +279,58 @@ export default function CasesPage() {
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-              <label className="space-y-1 sm:col-span-2">
-                <span className="font-semibold text-ink-secondary">Shop / FBO *</span>
-                <select required value={shopId} onChange={(e) => setShopId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink">
-                  {shops.map((s) => (
-                    <option key={s.id} value={s.id}>{s.shopName}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span className="font-semibold text-ink-secondary">Case Forum</span>
-                <select value={caseType} onChange={(e) => setCaseType(e.target.value as LegalCaseRecord['caseType'])} className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink">
-                  <option value="ao_sec68">AO Adjudication (Sec 68)</option>
-                  <option value="court_unsafe">Court (Unsafe Sec 59)</option>
-                  <option value="compounding_sec69">Compounding (Sec 69)</option>
-                  <option value="gutka_police">Gutka / Police FIR</option>
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span className="font-semibold text-ink-secondary">Linked Sample (Optional)</span>
-                <select value={sampleId} onChange={(e) => setSampleId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink">
-                  <option value="">None</option>
-                  {samples.filter((s) => s.shopId === shopId).map((s) => (
-                    <option key={s.id} value={s.id}>{s.sampleCode} · {s.foodItem}</option>
-                  ))}
-                </select>
-              </label>
+              <div className="space-y-1 sm:col-span-2">
+                <span className="font-semibold text-ink-secondary block">Shop / FBO *</span>
+                <ThemeSelect
+                  size="md"
+                  ariaLabel="Select Shop / FBO"
+                  menuTitle="Select Shop / FBO"
+                  searchable
+                  searchPlaceholder="Search shop name or FSSAI..."
+                  value={shopId}
+                  onChange={(val) => setShopId(val)}
+                  options={shops.map((s) => ({
+                    value: s.id,
+                    label: s.shopName,
+                    description: s.fssaiNo ? `FSSAI: ${s.fssaiNo}` : s.wardArea || undefined,
+                  }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <span className="font-semibold text-ink-secondary block">Case Forum</span>
+                <ThemeSelect
+                  size="md"
+                  ariaLabel="Case Forum"
+                  menuTitle="Case Forum"
+                  value={caseType}
+                  onChange={(val) => setCaseType(val as LegalCaseRecord['caseType'])}
+                  options={[
+                    { value: 'ao_sec68', label: 'AO Adjudication (Sec 68)' },
+                    { value: 'court_unsafe', label: 'Court (Unsafe Sec 59)' },
+                    { value: 'compounding_sec69', label: 'Compounding (Sec 69)' },
+                    { value: 'gutka_police', label: 'Gutka / Police FIR' },
+                  ]}
+                />
+              </div>
+              <div className="space-y-1">
+                <span className="font-semibold text-ink-secondary block">Linked Sample (Optional)</span>
+                <ThemeSelect
+                  size="md"
+                  ariaLabel="Linked Sample"
+                  menuTitle="Linked Sample"
+                  value={sampleId}
+                  onChange={(val) => setSampleId(val)}
+                  options={[
+                    { value: '', label: 'None' },
+                    ...samples
+                      .filter((s) => s.shopId === shopId)
+                      .map((s) => ({
+                        value: s.id,
+                        label: `${s.sampleCode} · ${s.foodItem}`,
+                      })),
+                  ]}
+                />
+              </div>
               <label className="space-y-1">
                 <span className="font-semibold text-ink-secondary">Case Number (if filed)</span>
                 <input type="text" value={caseNumber} onChange={(e) => setCaseNumber(e.target.value)} placeholder="e.g., AO/2026/089" className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink" />

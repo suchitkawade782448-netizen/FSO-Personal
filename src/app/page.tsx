@@ -781,7 +781,7 @@ export default function HomePage() {
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5 min-w-0 2xl:justify-end">
+                        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-1.5 min-w-0 2xl:justify-end">
                           <AssigneeSelect
                             compact
                             currentAssignee={
@@ -798,29 +798,31 @@ export default function HomePage() {
                             }
                             onRevert={() => untagInspections([al.inspection.id])}
                           />
-                          <button
-                            type="button"
-                            onClick={() => downloadReinspectionCalendarIcs(al.shop, al.dueDate, al.label)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-surface border border-line text-ink hover:opacity-85 cursor-pointer"
-                          >
-                            <CalendarPlus className="w-3.5 h-3.5 text-brand" />
-                            .ics Alarm
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => markReinspectionDone(al.inspection, 'complied')}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-success-solid text-brand-fg hover:opacity-90 cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            Complied
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => markReinspectionDone(al.inspection, 'escalated_do')}
-                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-danger-solid text-white hover:opacity-90 cursor-pointer"
-                          >
-                            Escalate DO
-                          </button>
+                          <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto">
+                            <button
+                              type="button"
+                              onClick={() => downloadReinspectionCalendarIcs(al.shop, al.dueDate, al.label)}
+                              className="inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl sm:rounded-lg text-[11px] font-semibold bg-surface border border-line text-ink hover:opacity-85 cursor-pointer"
+                            >
+                              <CalendarPlus className="w-3.5 h-3.5 text-brand shrink-0" />
+                              <span className="truncate">.ics Alarm</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => markReinspectionDone(al.inspection, 'complied')}
+                              className="inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl sm:rounded-lg text-[11px] font-semibold bg-success-solid text-brand-fg hover:opacity-90 cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">Complied</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => markReinspectionDone(al.inspection, 'escalated_do')}
+                              className="inline-flex items-center justify-center px-2 sm:px-2.5 py-1.5 rounded-xl sm:rounded-lg text-[11px] font-semibold bg-danger-solid text-white hover:opacity-90 cursor-pointer"
+                            >
+                              <span className="truncate">Escalate DO</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
