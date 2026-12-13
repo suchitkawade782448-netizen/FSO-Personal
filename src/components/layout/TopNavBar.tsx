@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import {
@@ -8,6 +8,8 @@ import {
   Lock,
   Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Sun,
   UserCircle2,
   Wifi,
@@ -15,7 +17,6 @@ import {
   X,
 } from 'lucide-react';
 import { NAV_ITEMS } from '@/config/navigation';
-import { animateNavIndicator } from '@/lib/gsapMotion';
 import type { OfficerProfile } from '@/lib/types';
 import type { WorkflowGuidanceModel, WorkflowStageState } from '@/lib/workflowEngine';
 import InstallAppTrigger from './InstallAppBanner';
@@ -29,21 +30,13 @@ interface TopNavBarProps {
   isOnline: boolean;
   theme: 'light' | 'dark';
   pinEnabled: boolean;
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
   onToggleTheme: () => void;
   onLockNow: () => void;
   onOpenProfile: () => void;
   onOpenAlerts: () => void;
 }
-
-const COMPACT_NAV_LABELS: Record<string, string> = {
-  '/': 'Today',
-  '/fbos': 'Shop Folders',
-  '/documents': 'Notices',
-  '/samples': 'Samples',
-  '/cases': 'Cases',
-  '/agent': 'Smart AI',
-  '/reports': 'Excel & Drive',
-};
 
 function getStageDotClass(state: WorkflowStageState, active: boolean): string {
   if (active) return 'bg-brand-fg/80';
@@ -68,6 +61,8 @@ export default function TopNavBar({
   isOnline,
   theme,
   pinEnabled,
+  sidebarCollapsed,
+  onToggleSidebar,
   onToggleTheme,
   onLockNow,
   onOpenProfile,
@@ -75,9 +70,6 @@ export default function TopNavBar({
 }: TopNavBarProps) {
   const [drawerOpenPath, setDrawerOpenPath] = useState<string | null>(null);
   const mobileDrawerOpen = drawerOpenPath === pathname;
-  const navTrackRef = useRef<HTMLDivElement>(null);
-  const indicatorRef = useRef<HTMLSpanElement>(null);
-  const itemRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
 
   useEffect(() => {
     if (!mobileDrawerOpen) return;
@@ -87,37 +79,17 @@ export default function TopNavBar({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mobileDrawerOpen]);
-  const didMountIndicator = useRef(false);
 
   const stageByHref = new Map(guidance.stages.map((s) => [s.href, s]));
 
   const activeNavHref =
     NAV_ITEMS.find((item) => (item.href === '/' ? pathname === '/' : pathname.startsWith(item.href)))?.href || '/';
 
-  useLayoutEffect(() => {
-    const activeEl = itemRefs.current[activeNavHref] || null;
-    animateNavIndicator(indicatorRef.current, activeEl, !didMountIndicator.current);
-    didMountIndicator.current = true;
-
-    if (activeEl && navTrackRef.current && navTrackRef.current.scrollWidth > navTrackRef.current.clientWidth) {
-      activeEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-    }
-  }, [activeNavHref]);
-
-  useEffect(() => {
-    const handleResize = () => {
-      const activeEl = itemRefs.current[activeNavHref] || null;
-      animateNavIndicator(indicatorRef.current, activeEl, true);
-    };
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [activeNavHref]);
-
   return (
-    <div className="max-w-[1720px] mx-auto px-3 sm:px-5 pt-2 pb-1.5 space-y-1.5">
-      {/* Primary Top Row: Menu Button (Mobile) + Brand + Desktop Horizontal Nav + Utilities */}
+    <div className="w-full px-3 sm:px-5 pt-2 pb-1.5">
+      {/* Primary Top Row: Sidebar/Drawer Toggle + Brand + Utilities */}
       <div className="flex items-center justify-between gap-2 min-w-0">
-        <div className="flex items-center gap-2 min-w-0 shrink sm:shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={() => setDrawerOpenPath(pathname)}
@@ -126,6 +98,16 @@ export default function TopNavBar({
             className="lg:hidden p-1.5 rounded-lg bg-surface-muted text-ink border border-line hover:opacity-85 active:scale-95 transition-transform cursor-pointer shrink-0"
           >
             <Menu className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleSidebar}
+            aria-label={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+            title={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+            className="hidden lg:inline-flex p-1.5 rounded-lg bg-surface-muted text-ink border border-line hover:opacity-85 active:scale-95 transition-transform cursor-pointer shrink-0"
+          >
+            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           </button>
 
           {/* Left: Compact App Brand */}
@@ -138,79 +120,16 @@ export default function TopNavBar({
             />
             <div className="min-w-0 leading-tight">
               <div className="flex items-center gap-1.5">
-                <span className="text-xs sm:text-sm font-bold text-ink truncate max-w-[115px] sm:max-w-[160px]">
+                <span className="text-xs sm:text-sm font-bold text-ink truncate max-w-[130px] sm:max-w-[240px]">
                   {profile?.name ? `${profile.name} · FSO` : 'FSO Assistant'}
                 </span>
               </div>
-              <div className="hidden sm:block text-[10px] text-ink-muted truncate max-w-[160px]">
+              <div className="hidden sm:block text-[10px] text-ink-muted truncate max-w-[240px]">
                 {profile?.talukaWard || profile?.district || 'Maharashtra FDA · Offline PWA'}
               </div>
             </div>
           </Link>
         </div>
-
-        {/* Center (Desktop lg+): Horizontal Primary Navigation Bar with GSAP Sliding Active Indicator */}
-        <nav
-          aria-label="Primary Horizontal Navigation"
-          className="hidden lg:flex shrink-0 justify-center min-w-0"
-        >
-          <div
-            ref={navTrackRef}
-            className="relative inline-flex items-center gap-0.5 p-1 rounded-2xl bg-surface-muted/90 border border-line-subtle shadow-xs"
-          >
-            {/* GSAP-animated sliding active pill */}
-            <span
-              ref={indicatorRef}
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1 bottom-1 left-0 rounded-xl bg-gradient-to-r from-brand to-brand-accent shadow-xs opacity-0"
-            />
-
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = item.href === activeNavHref;
-              const stage = stageByHref.get(item.href);
-              const showInboxBadge = item.href === '/' && inboxCount > 0;
-
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  ref={(el) => {
-                    itemRefs.current[item.href] = el;
-                  }}
-                  title={`${item.label}${stage ? ` (${stage.statusDetail})` : ''} — ${item.hint}`}
-                  className={`relative z-10 inline-flex items-center gap-1.5 px-2 xl:px-2.5 2xl:px-3 py-1.5 rounded-xl text-[11px] 2xl:text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
-                    active ? 'text-brand-fg' : 'text-ink-secondary hover:text-ink'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="xl:hidden">{item.mobileLabel}</span>
-                  <span className="hidden xl:inline 2xl:hidden">
-                    {COMPACT_NAV_LABELS[item.href] || item.mobileLabel}
-                  </span>
-                  <span className="hidden 2xl:inline">
-                    {COMPACT_NAV_LABELS[item.href] || item.label}
-                  </span>
-
-                  {showInboxBadge ? (
-                    <span
-                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                        active ? 'bg-black/15 text-brand-fg' : 'bg-warning-bg text-warning-ink border border-warning-border'
-                      }`}
-                    >
-                      {inboxCount}
-                    </span>
-                  ) : stage ? (
-                    <span
-                      aria-hidden="true"
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${getStageDotClass(stage.state, active)}`}
-                    />
-                  ) : null}
-                </Link>
-              );
-            })}
-          </div>
-        </nav>
 
         {/* Right: Calm Compact Utility Cluster */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">

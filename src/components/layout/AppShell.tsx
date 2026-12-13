@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { X } from 'lucide-react';
 import MobileAlertsModal from '@/components/field/MobileAlertsModal';
+import { NAV_ITEMS } from '@/config/navigation';
 import { getThemeSnapshot, setAppTheme, subscribeTheme } from '@/config/theme';
 import { useWorkspaceDrafts, WorkspaceProvider } from '@/context/WorkspaceContext';
 import { db, ensureDefaultProfile, requestPersistentStorage, todayISO } from '@/lib/db';
@@ -78,6 +80,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   const [alertsModalOpen, setAlertsModalOpen] = useState(false);
   const [newPinInput, setNewPinInput] = useState('');
   const [hasPinConfigured, setHasPinConfigured] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const profile = useLiveQuery(() => db.profile.get('default'), []);
   const shops = useLiveQuery(() => db.shops.toArray(), [], []);
@@ -240,7 +243,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
       id="app-shell"
       className="fso-mesh-bg min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden flex flex-col text-ink"
     >
-      {/* Premium Sticky Horizontal Top Navigation */}
+      {/* Premium Sticky Top Bar */}
       <header className="no-print shrink-0 sticky top-0 z-30 bg-header backdrop-blur-md border-b border-line-subtle shadow-xs">
         <TopNavBar
           pathname={pathname}
@@ -251,6 +254,8 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           isOnline={isOnline}
           theme={theme === 'dark' ? 'dark' : 'light'}
           pinEnabled={pinEnabled}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={() => setSidebarCollapsed((prev) => !prev)}
           onToggleTheme={toggleTheme}
           onLockNow={handleLockNow}
           onOpenProfile={openProfileModal}
@@ -258,19 +263,100 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         />
       </header>
 
-      {/* Single Active Full-Width Workspace — Zero Sidebar Reservations */}
-      <main
-        id="app-main"
-        className="flex-1 lg:min-h-0 lg:overflow-hidden px-3 sm:px-5 pt-2.5 pb-4 lg:pb-3 min-w-0"
-      >
-        <div
-          ref={workspaceStageRef}
-          key={pathname}
-          className="max-w-[1720px] mx-auto h-full min-h-0 min-w-0"
+      {/* Sidebar (Laptop & Desktop lg+) + Active Workspace */}
+      <div className="flex-1 flex min-h-0 min-w-0">
+        <aside
+          aria-label="Primary Sidebar Navigation"
+          className={`no-print hidden lg:flex flex-col shrink-0 border-r border-line-subtle bg-surface/80 backdrop-blur-md transition-[width] duration-200 ease-out ${
+            sidebarCollapsed ? 'w-[68px]' : 'w-[224px]'
+          }`}
         >
-          {children}
-        </div>
-      </main>
+          <nav className="flex-1 overflow-y-auto pane-scroll p-2.5 space-y-1">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
+              const stage = guidance.stages.find((s) => s.href === item.href);
+              const showInboxBadge = item.href === '/' && inboxCount > 0;
+              const dotCls = active
+                ? 'bg-brand-fg/80'
+                : stage?.state === 'needs_attention'
+                  ? 'bg-amber-400 ring-2 ring-amber-400/25'
+                  : stage?.state === 'in_progress'
+                    ? 'bg-brand'
+                    : stage?.state === 'completed'
+                      ? 'bg-success-solid'
+                      : 'bg-ink-muted/35';
+
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  title={`${item.label}${stage ? ` (${stage.statusDetail})` : ''} — ${item.hint}`}
+                  className={`flex items-center ${
+                    sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
+                  } gap-2.5 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
+                    active
+                      ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                      : 'text-ink-secondary hover:text-ink hover:bg-surface-muted'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    {!sidebarCollapsed && (
+                      <div className="min-w-0">
+                        <div className="truncate">{item.label}</div>
+                        <div
+                          className={`text-[10px] font-normal truncate ${
+                            active ? 'text-brand-fg/80' : 'text-ink-muted'
+                          }`}
+                        >
+                          {item.hint}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {!sidebarCollapsed &&
+                    (showInboxBadge ? (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                          active
+                            ? 'bg-black/15 text-brand-fg'
+                            : 'bg-warning-bg text-warning-ink border border-warning-border'
+                        }`}
+                      >
+                        {inboxCount}
+                      </span>
+                    ) : stage ? (
+                      <span aria-hidden="true" className={`w-2 h-2 rounded-full shrink-0 ${dotCls}`} />
+                    ) : null)}
+                </Link>
+              );
+            })}
+          </nav>
+
+          {!sidebarCollapsed && (
+            <div className="p-3 border-t border-line-subtle text-[10px] text-ink-muted flex items-center justify-between">
+              <span>{guidance.counts.completed}/{guidance.counts.total} Ready</span>
+              <span className="font-semibold text-ink-secondary">{guidance.counts.progressPercent}%</span>
+            </div>
+          )}
+        </aside>
+
+        {/* Single Active Full-Width Workspace */}
+        <main
+          id="app-main"
+          className="flex-1 min-w-0 lg:min-h-0 lg:overflow-hidden px-3 sm:px-5 pt-2.5 pb-4 lg:pb-3"
+        >
+          <div
+            ref={workspaceStageRef}
+            key={pathname}
+            className="max-w-[1720px] mx-auto h-full min-h-0 min-w-0"
+          >
+            {children}
+          </div>
+        </main>
+      </div>
 
       {/* Global Mobile Push & Telegram Alerts Modal (Accessible from Header Bell) */}
       {alertsModalOpen && (
