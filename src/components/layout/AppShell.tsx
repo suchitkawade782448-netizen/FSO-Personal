@@ -1,14 +1,14 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronsLeft, ChevronsRight, X } from 'lucide-react';
-import MobileAlertsModal from '@/components/field/MobileAlertsModal';
 import { NAV_ITEMS } from '@/config/navigation';
 import { getThemeSnapshot, setAppTheme, subscribeTheme } from '@/config/theme';
-import { useWorkspaceDrafts, WorkspaceProvider } from '@/context/WorkspaceContext';
+import { FsoDataProvider, useFsoData } from '@/context/FsoDataContext';
+import { useGuidanceDraftsSnapshot, WorkspaceProvider } from '@/context/WorkspaceContext';
 import { db, ensureDefaultProfile, requestPersistentStorage, todayISO } from '@/lib/db';
 import {
   getDriveServerSnapshot,
@@ -16,7 +16,6 @@ import {
   initAutoDriveSyncWatcher,
   subscribeDriveState,
 } from '@/lib/googleDriveSync';
-import { animateWorkspaceEnter } from '@/lib/gsapMotion';
 import {
   collectDueAlertsForNotification,
   getMobileNotifyPrefsServerSnapshot,
@@ -28,9 +27,16 @@ import {
 } from '@/lib/mobileNotifications';
 import type { OfficerProfile } from '@/lib/types';
 import { computeWorkflowGuidance } from '@/lib/workflowEngine';
-import PinLockOverlay, { sha256Pin } from './PinLockOverlay';
+import { sha256Pin } from './PinLockOverlay';
 import TopNavBar from './TopNavBar';
 import ModalPortal from '@/components/ui/ModalPortal';
+
+const MobileAlertsModal = dynamic(() => import('@/components/field/MobileAlertsModal'), {
+  ssr: false,
+});
+const PinLockOverlay = dynamic(() => import('./PinLockOverlay'), {
+  ssr: false,
+});
 
 function subscribeOnline(callback: () => void) {
   window.addEventListener('online', callback);
@@ -73,8 +79,9 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     getMobileNotifyPrefsServerSnapshot
   );
 
-  const { drafts } = useWorkspaceDrafts();
-  const workspaceStageRef = useRef<HTMLDivElement>(null);
+  const guidanceDrafts = useGuidanceDraftsSnapshot();
+  const { profile, shops, files, inspections, samples, cases, inboxFiles, dueAlertCount } =
+    useFsoData();
 
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -84,32 +91,9 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerPath, setMobileDrawerPath] = useState<string | null>(null);
   const mobileDrawerOpen = mobileDrawerPath === pathname;
+  const [nowMs, setNowMs] = useState(0);
 
-  const profile = useLiveQuery(() => db.profile.get('default'), []);
-  const shops = useLiveQuery(() => db.shops.toArray(), [], []);
-  const files = useLiveQuery(() => db.files.toArray(), [], []);
-  const inspections = useLiveQuery(() => db.inspections.toArray(), [], []);
-  const samples = useLiveQuery(() => db.samples.toArray(), [], []);
-  const cases = useLiveQuery(() => db.cases.toArray(), [], []);
-  const queryNowMs = useLiveQuery(async () => Date.now(), [files.length, profile?.lastBackupAt], 0);
-
-  const inboxCount = useMemo(
-    () => files.filter((f) => f.linkedEntityType === 'inbox' || (!f.shopId && f.linkedEntityType !== 'general')).length,
-    [files]
-  );
-
-  const dueAlertCount = useMemo(
-    () =>
-      collectDueAlertsForNotification({
-        shops,
-        inspections,
-        samples,
-        cases,
-        activeOfficerName: profile?.registerFsoName,
-        includeAllOfficers: notifyPrefs.includeAllZoneAlerts,
-      }).length,
-    [shops, inspections, samples, cases, profile?.registerFsoName, notifyPrefs.includeAllZoneAlerts]
-  );
+  const inboxCount = inboxFiles.length;
 
   const guidance = useMemo(
     () =>
@@ -122,10 +106,10 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         cases,
         profile,
         driveState,
-        drafts,
-        nowMs: queryNowMs,
+        drafts: guidanceDrafts,
+        nowMs,
       }),
-    [pathname, shops, files, inspections, samples, cases, profile, driveState, drafts, queryNowMs]
+    [pathname, shops, files, inspections, samples, cases, profile, driveState, guidanceDrafts, nowMs]
   );
 
   const [formState, setFormState] = useState<OfficerProfile | null>(null);
@@ -145,8 +129,10 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    return animateWorkspaceEnter(workspaceStageRef.current);
-  }, [pathname]);
+    queueMicrotask(() => {
+      setNowMs(Date.now());
+    });
+  }, [files.length, profile?.lastBackupAt]);
 
   // Background privacy-masked schedule sync & daily-once-on-open Telegram auto-ping
   useEffect(() => {
@@ -183,7 +169,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [shops, inspections, samples, cases, notifyPrefs, profile?.registerFsoName]);
 
-  function openProfileModal() {
+  const openProfileModal = useCallback(() => {
     setHasPinConfigured(Boolean(localStorage.getItem('fso_pin_hash')));
     if (profile) {
       setFormState({ ...profile });
@@ -202,7 +188,11 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
       });
     }
     setProfileModalOpen(true);
-  }
+  }, [profile]);
+
+  const handleOpenMobileDrawer = useCallback(() => setMobileDrawerPath(pathname), [pathname]);
+  const handleCloseMobileDrawer = useCallback(() => setMobileDrawerPath(null), []);
+  const handleOpenAlerts = useCallback(() => setAlertsModalOpen(true), []);
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -233,14 +223,14 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     window.dispatchEvent(new Event('fso-pin-change'));
   }
 
-  function toggleTheme() {
+  const toggleTheme = useCallback(() => {
     setAppTheme(theme === 'dark' ? 'light' : 'dark');
-  }
+  }, [theme]);
 
-  function handleLockNow() {
+  const handleLockNow = useCallback(() => {
     sessionStorage.removeItem('fso_pin_unlocked');
     window.dispatchEvent(new Event('fso-pin-change'));
-  }
+  }, []);
 
   async function handleSignOut() {
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
@@ -268,12 +258,12 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           theme={theme === 'dark' ? 'dark' : 'light'}
           pinEnabled={pinEnabled}
           mobileDrawerOpen={mobileDrawerOpen}
-          onOpenMobileDrawer={() => setMobileDrawerPath(pathname)}
-          onCloseMobileDrawer={() => setMobileDrawerPath(null)}
+          onOpenMobileDrawer={handleOpenMobileDrawer}
+          onCloseMobileDrawer={handleCloseMobileDrawer}
           onToggleTheme={toggleTheme}
           onLockNow={handleLockNow}
           onOpenProfile={openProfileModal}
-          onOpenAlerts={() => setAlertsModalOpen(true)}
+          onOpenAlerts={handleOpenAlerts}
         />
       </header>
 
@@ -388,11 +378,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           id="app-main"
           className="flex-1 min-w-0 lg:min-h-0 lg:overflow-hidden px-3 sm:px-5 pt-2.5 pb-4 lg:pb-3"
         >
-          <div
-            ref={workspaceStageRef}
-            key={pathname}
-            className="max-w-[1720px] mx-auto h-full min-h-0 min-w-0"
-          >
+          <div className="max-w-[1720px] mx-auto h-full min-h-0 min-w-0">
             {children}
           </div>
         </main>
@@ -635,7 +621,9 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
 export default function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <WorkspaceProvider>
-      <AppShellInner>{children}</AppShellInner>
+      <FsoDataProvider>
+        <AppShellInner>{children}</AppShellInner>
+      </FsoDataProvider>
     </WorkspaceProvider>
   );
 }

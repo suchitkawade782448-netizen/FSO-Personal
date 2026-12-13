@@ -40,7 +40,7 @@ export function cloneDocModel(model: RenderedDocModel): RenderedDocModel {
   };
 }
 
-export default function DocumentCanvas({
+function DocumentCanvas({
   model,
   editMode,
   hasCustomEdits,
@@ -600,3 +600,5 @@ export default function DocumentCanvas({
     </div>
   );
 }
+
+export default React.memo(DocumentCanvas);

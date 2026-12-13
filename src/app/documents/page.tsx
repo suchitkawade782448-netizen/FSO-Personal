@@ -1,8 +1,7 @@
 'use client';
 
-import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { useLiveQuery } from 'dexie-react-hooks';
 import {
   CheckCircle2,
   Download,
@@ -17,7 +16,8 @@ import DocumentCanvas from '@/components/documents/DocumentCanvas';
 import MarathiTextArea from '@/components/field/MarathiTextArea';
 import ShopPickerCombobox from '@/components/field/ShopPickerCombobox';
 import ThemeSelect from '@/components/ui/ThemeSelect';
-import { useWorkspaceDrafts } from '@/context/WorkspaceContext';
+import { useFsoData } from '@/context/FsoDataContext';
+import { useWorkspaceSection } from '@/context/WorkspaceContext';
 import { db, formatDisplayDate } from '@/lib/db';
 import { shareOrDownloadFile } from '@/lib/caseExporter';
 import {
@@ -68,45 +68,57 @@ function DocumentsStudioInner() {
   const paramShopId = searchParams.get('shopId') || '';
   const fromAgent = searchParams.get('fromAgent') === '1';
 
-  const { drafts, updateSection } = useWorkspaceDrafts();
-  const profile = useLiveQuery(() => db.profile.get('default'), []);
-  const shops = useLiveQuery(() => db.shops.orderBy('shopName').toArray(), [], []);
-  const samples = useLiveQuery(() => db.samples.orderBy('createdAt').reverse().toArray(), [], []);
-  const files = useLiveQuery(() => db.files.toArray(), [], []);
-  const templates = useLiveQuery(() => db.templates.toArray(), [], []);
+  const { draft: docDraft, update: updateDocDraft } = useWorkspaceSection('documents');
+  const { profile, shops, samples, files, templates } = useFsoData();
 
-  const { docSection, selectedShopId, selectedSampleId, studioStep, form } = drafts.documents;
+  const { docSection, selectedShopId, selectedSampleId, studioStep, form } = docDraft;
   const sectionFilter: 'fso' | 'fbo' = docSection === 'fbo' ? 'fbo' : 'fso';
-  const setSectionFilter = (group: 'fso' | 'fbo') => {
-    const firstInGroup = DOC_TYPE_DEFINITIONS.find((d) => d.sectionGroup === group)?.id;
-    updateSection('documents', (prev) => ({
-      ...prev,
-      docSection: group,
-      form:
-        firstInGroup &&
-        DOC_TYPE_DEFINITIONS.find((d) => d.id === prev.form.docType)?.sectionGroup !== group
-          ? { ...prev.form, docType: firstInGroup }
-          : prev.form,
-    }));
-  };
+  const setSectionFilter = useCallback(
+    (group: 'fso' | 'fbo') => {
+      const firstInGroup = DOC_TYPE_DEFINITIONS.find((d) => d.sectionGroup === group)?.id;
+      updateDocDraft((prev) => ({
+        ...prev,
+        docSection: group,
+        form:
+          firstInGroup &&
+          DOC_TYPE_DEFINITIONS.find((d) => d.id === prev.form.docType)?.sectionGroup !== group
+            ? { ...prev.form, docType: firstInGroup }
+            : prev.form,
+      }));
+    },
+    [updateDocDraft]
+  );
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
-  const selectDocTemplate = (docId: DocTemplateType, group: 'fso' | 'fbo') => {
-    updateSection('documents', (prev) => ({
-      ...prev,
-      docSection: group,
-      form: { ...prev.form, docType: docId },
-    }));
-  };
-  const setSelectedShopId = (val: string) => updateSection('documents', { selectedShopId: val });
-  const setSelectedSampleId = (val: string) => updateSection('documents', { selectedSampleId: val });
-  const setStudioStep = (val: 1 | 2 | 3) => updateSection('documents', { studioStep: val });
-  const setForm = (
-    updater: DocBuilderInput | ((prev: DocBuilderInput) => DocBuilderInput)
-  ) =>
-    updateSection('documents', (prev) => ({
-      ...prev,
-      form: typeof updater === 'function' ? updater(prev.form) : updater,
-    }));
+  const selectDocTemplate = useCallback(
+    (docId: DocTemplateType, group: 'fso' | 'fbo') => {
+      updateDocDraft((prev) => ({
+        ...prev,
+        docSection: group,
+        form: { ...prev.form, docType: docId },
+      }));
+    },
+    [updateDocDraft]
+  );
+  const setSelectedShopId = useCallback(
+    (val: string) => updateDocDraft({ selectedShopId: val }),
+    [updateDocDraft]
+  );
+  const setSelectedSampleId = useCallback(
+    (val: string) => updateDocDraft({ selectedSampleId: val }),
+    [updateDocDraft]
+  );
+  const setStudioStep = useCallback(
+    (val: 1 | 2 | 3) => updateDocDraft({ studioStep: val }),
+    [updateDocDraft]
+  );
+  const setForm = useCallback(
+    (updater: DocBuilderInput | ((prev: DocBuilderInput) => DocBuilderInput)) =>
+      updateDocDraft((prev) => ({
+        ...prev,
+        form: typeof updater === 'function' ? updater(prev.form) : updater,
+      })),
+    [updateDocDraft]
+  );
 
   const [defectPhrases, setDefectPhrases] = useState<DefectPhrase[]>(
     () => getCachedFssReferenceSync()?.commonDefectPhrases || []
@@ -129,9 +141,9 @@ function DocumentsStudioInner() {
   useEffect(() => {
     if (!paramShopId) return;
     queueMicrotask(() => {
-      updateSection('documents', { selectedShopId: paramShopId });
+      updateDocDraft({ selectedShopId: paramShopId });
     });
-  }, [paramShopId, updateSection]);
+  }, [paramShopId, updateDocDraft]);
 
   useEffect(() => {
     if (!fromAgent) return;
@@ -141,7 +153,7 @@ function DocumentsStudioInner() {
       const parsed = JSON.parse(raw) as { shopId?: string; docType?: DocTemplateType; defectsText?: string };
       sessionStorage.removeItem('fso_agent_draft');
       queueMicrotask(() => {
-        updateSection('documents', (prev) => ({
+        updateDocDraft((prev) => ({
           ...prev,
           selectedShopId: parsed.shopId || prev.selectedShopId,
           studioStep: 2,
@@ -155,7 +167,7 @@ function DocumentsStudioInner() {
     } catch {
       // ignore invalid session payload
     }
-  }, [fromAgent, updateSection]);
+  }, [fromAgent, updateDocDraft]);
 
   const effectiveShopId = selectedShopId || shops[0]?.id || '';
   const selectedShop: FboShop | null = useMemo(
@@ -194,14 +206,30 @@ function DocumentsStudioInner() {
   const hasCustomEdits = Boolean(customDraft && customDraft.key === docDraftKey);
   const previewModel = hasCustomEdits ? customDraft!.model : generatedModel;
 
-  function handleChangeDocModel(next: RenderedDocModel) {
-    setCustomDraft({ key: docDraftKey, model: next });
-  }
+  const sampleSelectOptions = useMemo(
+    () =>
+      shopSamples.map((smp) => ({
+        value: smp.id,
+        label: `${smp.sampleCode} · ${smp.foodItem}`,
+      })),
+    [shopSamples]
+  );
 
-  function handleResetDocModel() {
+  const handleToggleEditMode = useCallback(() => {
+    setEditMode((v) => !v);
+  }, []);
+
+  const handleChangeDocModel = useCallback(
+    (next: RenderedDocModel) => {
+      setCustomDraft({ key: docDraftKey, model: next });
+    },
+    [docDraftKey]
+  );
+
+  const handleResetDocModel = useCallback(() => {
     setCustomDraft(null);
     setEditMode(false);
-  }
+  }, []);
 
   function appendDefectPhrase(phrase: DefectPhrase) {
     const line = `• ${phrase.en}\n  (${phrase.mr})`;
@@ -470,9 +498,8 @@ function DocumentsStudioInner() {
           )}
         </div>
 
-        <div key={studioStep} className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pane-scroll pr-1 p-0.5 space-y-3.5 fso-tab-enter">
-            {studioStep === 1 && (
-              <>
+        <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pane-scroll pr-1 p-0.5 space-y-3.5">
+            <div className={studioStep === 1 ? 'space-y-3.5' : 'hidden'}>
 
                 <div className="space-y-3 text-xs">
                   {/* Only TWO Clean Sections: FSO and FBO */}
@@ -588,11 +615,9 @@ function DocumentsStudioInner() {
                     Next: Details &amp; Mistakes &rarr;
                   </button>
                 </div>
-              </>
-            )}
+            </div>
 
-            {studioStep === 2 && (
-              <>
+            <div className={studioStep === 2 ? 'space-y-3.5' : 'hidden'}>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               {showNoticeFields && (
                 <label className="space-y-1">
@@ -618,11 +643,8 @@ function DocumentsStudioInner() {
                         ariaLabel="Auto-Fill from Sample"
                         menuTitle="Select Linked Sample"
                         value={linkedSample?.id || ''}
-                        onChange={(val) => setSelectedSampleId(val)}
-                        options={shopSamples.map((smp) => ({
-                          value: smp.id,
-                          label: `${smp.sampleCode} · ${smp.foodItem}`,
-                        }))}
+                        onChange={setSelectedSampleId}
+                        options={sampleSelectOptions}
                       />
                     </div>
                   )}
@@ -800,11 +822,9 @@ function DocumentsStudioInner() {
                     </button>
                   </div>
                 </div>
-              </>
-            )}
+            </div>
 
-            {studioStep === 3 && (
-              <>
+            <div className={studioStep === 3 ? 'space-y-3.5' : 'hidden'}>
                 {statusMsg && (
                   <div className="p-3 rounded-xl bg-success-bg border border-success-border text-xs text-success-ink flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -947,8 +967,7 @@ function DocumentsStudioInner() {
                     &larr; Edit Mistakes &amp; Details
                   </button>
                 </div>
-              </>
-            )}
+            </div>
           </div>
       </section>
 
@@ -963,7 +982,7 @@ function DocumentsStudioInner() {
             model={previewModel}
             editMode={editMode}
             hasCustomEdits={hasCustomEdits}
-            onToggleEditMode={() => setEditMode((v) => !v)}
+            onToggleEditMode={handleToggleEditMode}
             onChangeModel={handleChangeDocModel}
             onResetToTemplate={handleResetDocModel}
           />

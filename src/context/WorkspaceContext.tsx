@@ -198,12 +198,34 @@ function notifyListeners() {
   for (const fn of listeners) fn();
 }
 
-function persistToSession(next: WorkspaceDrafts) {
+let persistTimer: number | null = null;
+
+function writeSessionNow(next: WorkspaceDrafts) {
   if (typeof window === 'undefined') return;
   try {
     sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(next));
   } catch {
     // Ignore storage quota restrictions cleanly
+  }
+}
+
+function persistToSession(next: WorkspaceDrafts) {
+  if (typeof window === 'undefined') return;
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+  }
+  persistTimer = window.setTimeout(() => {
+    persistTimer = null;
+    writeSessionNow(storeState);
+  }, 350);
+  void next;
+}
+
+function flushSessionDrafts() {
+  if (persistTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(persistTimer);
+    persistTimer = null;
+    writeSessionNow(storeState);
   }
 }
 
@@ -293,7 +315,6 @@ export function resetSectionDraft<K extends keyof WorkspaceDrafts>(section: K): 
 }
 
 interface WorkspaceContextValue {
-  drafts: WorkspaceDrafts;
   updateSection: typeof setSectionDraft;
   resetSection: typeof resetSectionDraft;
 }
@@ -301,16 +322,16 @@ interface WorkspaceContextValue {
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const drafts = useSyncExternalStore(
-    subscribeWorkspaceStore,
-    getWorkspaceSnapshot,
-    getWorkspaceServerSnapshot
-  );
-
   useEffect(() => {
     queueMicrotask(() => {
       hydrateFromSession();
     });
+    const onFlush = () => flushSessionDrafts();
+    window.addEventListener('pagehide', onFlush);
+    return () => {
+      window.removeEventListener('pagehide', onFlush);
+      flushSessionDrafts();
+    };
   }, []);
 
   const updateSection = useCallback(
@@ -324,17 +345,98 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     resetSectionDraft(section);
   }, []);
 
+  const ctxValue = React.useMemo(
+    () => ({ updateSection, resetSection }),
+    [updateSection, resetSection]
+  );
+
   return (
-    <WorkspaceContext.Provider value={{ drafts, updateSection, resetSection }}>
+    <WorkspaceContext.Provider value={ctxValue}>
       {children}
     </WorkspaceContext.Provider>
   );
 }
 
-export function useWorkspaceDrafts(): WorkspaceContextValue {
+/**
+ * Legacy full-drafts hook retained for backward compatibility.
+ * Prefer `useWorkspaceSection(section)` so edits in one tab never re-render others.
+ */
+export function useWorkspaceDrafts(): WorkspaceContextValue & { drafts: WorkspaceDrafts } {
   const ctx = useContext(WorkspaceContext);
   if (!ctx) {
     throw new Error('useWorkspaceDrafts must be used inside <WorkspaceProvider>.');
   }
-  return ctx;
+  const drafts = useSyncExternalStore(
+    subscribeWorkspaceStore,
+    getWorkspaceSnapshot,
+    getWorkspaceServerSnapshot
+  );
+  return { ...ctx, drafts };
+}
+
+/**
+ * Granular section subscription: only re-renders when `storeState[section]` changes.
+ */
+export function useWorkspaceSection<K extends keyof WorkspaceDrafts>(section: K): {
+  draft: WorkspaceDrafts[K];
+  update: (updater: SectionDraftUpdater<K>) => void;
+  reset: () => void;
+} {
+  const ctx = useContext(WorkspaceContext);
+  if (!ctx) {
+    throw new Error('useWorkspaceSection must be used inside <WorkspaceProvider>.');
+  }
+  const draft = useSyncExternalStore(
+    subscribeWorkspaceStore,
+    () => storeState[section],
+    () => SERVER_SNAPSHOT[section]
+  );
+  const update = useCallback(
+    (updater: SectionDraftUpdater<K>) => ctx.updateSection(section, updater),
+    [ctx, section]
+  );
+  const reset = useCallback(() => ctx.resetSection(section), [ctx, section]);
+  return { draft, update, reset };
+}
+
+let cachedGuidanceSignature = '';
+let cachedGuidanceDrafts: WorkspaceDrafts = SERVER_SNAPSHOT;
+
+function getGuidanceDraftsSnapshot(): WorkspaceDrafts {
+  const d = storeState;
+  const sig = [
+    d.home.globalQuery.trim().length > 0 ? 1 : 0,
+    d.fbos.selectedShopId || '',
+    d.fbos.addModalOpen && (d.fbos.newShop.shopName.trim() || d.fbos.newShop.fssaiNo.trim()) ? 1 : 0,
+    d.documents.studioStep,
+    d.documents.form.docType,
+    d.documents.form.defectsText.trim() ||
+    d.documents.form.notesText.trim() ||
+    d.documents.form.seizedItemsText.trim() ||
+    d.documents.form.sampleCode.trim()
+      ? 1
+      : 0,
+    d.samples.modalOpen && (d.samples.foodItem.trim() || d.samples.sampleCode.trim()) ? 1 : 0,
+    d.cases.modalOpen && d.cases.notes.trim() ? 1 : 0,
+    d.agent.roughNotes.trim() || d.agent.finalDraft.trim() ? 1 : 0,
+    d.agent.messages.some((m) => m.role === 'user') ? 1 : 0,
+  ].join('|');
+
+  if (sig !== cachedGuidanceSignature) {
+    cachedGuidanceSignature = sig;
+    cachedGuidanceDrafts = d;
+  }
+  return cachedGuidanceDrafts;
+}
+
+/**
+ * Stabilized snapshot for navigation/guidance indicators.
+ * Prevents AppShell/TopNavBar re-renders during keystrokes when workflow status flags don't change.
+ */
+export function useGuidanceDraftsSnapshot(): WorkspaceDrafts {
+  return useSyncExternalStore(
+    subscribeWorkspaceStore,
+    getGuidanceDraftsSnapshot,
+    getWorkspaceServerSnapshot
+  );
 }

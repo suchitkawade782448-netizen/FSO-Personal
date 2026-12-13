@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useLiveQuery } from 'dexie-react-hooks';
 import { Briefcase, FlaskConical, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { useWorkspaceDrafts } from '@/context/WorkspaceContext';
+import { useFsoData } from '@/context/FsoDataContext';
+import { useWorkspaceSection } from '@/context/WorkspaceContext';
 import { addDaysISO, db, daysDiffFromToday, formatDisplayDate, todayISO, uid } from '@/lib/db';
 import { createCaseFromFailedSample } from '@/lib/caseActions';
 import { changeSampleStatus } from '@/lib/fileActions';
@@ -14,10 +14,8 @@ import ThemeSelect from '@/components/ui/ThemeSelect';
 
 export default function SamplesPage() {
   const router = useRouter();
-  const { drafts, updateSection } = useWorkspaceDrafts();
-  const shops = useLiveQuery(() => db.shops.orderBy('shopName').toArray(), [], []);
-  const samples = useLiveQuery(() => db.samples.orderBy('createdAt').reverse().toArray(), [], []);
-  const cases = useLiveQuery(() => db.cases.toArray(), [], []);
+  const { draft: sampleDraft, update: updateSampleDraft } = useWorkspaceSection('samples');
+  const { shops, samples, cases } = useFsoData();
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [expandedDatesIds, setExpandedDatesIds] = useState<Record<string, boolean>>({});
@@ -33,20 +31,41 @@ export default function SamplesPage() {
     quantityText,
     retailCostRs,
     sampleDate,
-  } = drafts.samples;
+  } = sampleDraft;
 
-  const setModalOpen = (val: boolean) => updateSection('samples', { modalOpen: val });
-  const setEditingSampleId = (val: string | null) => updateSection('samples', { editingSampleId: val });
-  const setShopId = (val: string) => updateSection('samples', { shopId: val });
-  const setSampleType = (val: SampleType) => updateSection('samples', { sampleType: val });
-  const setSampleCode = (val: string) => updateSection('samples', { sampleCode: val });
-  const setFoodItem = (val: string) => updateSection('samples', { foodItem: val });
-  const setQuantityText = (val: string) => updateSection('samples', { quantityText: val });
-  const setRetailCostRs = (val: string) => updateSection('samples', { retailCostRs: val });
-  const setSampleDate = (val: string) => updateSection('samples', { sampleDate: val });
+  const setModalOpen = useCallback((val: boolean) => updateSampleDraft({ modalOpen: val }), [updateSampleDraft]);
+  const setEditingSampleId = useCallback(
+    (val: string | null) => updateSampleDraft({ editingSampleId: val }),
+    [updateSampleDraft]
+  );
+  const setShopId = useCallback((val: string) => updateSampleDraft({ shopId: val }), [updateSampleDraft]);
+  const setSampleType = useCallback(
+    (val: SampleType) => updateSampleDraft({ sampleType: val }),
+    [updateSampleDraft]
+  );
+  const setSampleCode = useCallback((val: string) => updateSampleDraft({ sampleCode: val }), [updateSampleDraft]);
+  const setFoodItem = useCallback((val: string) => updateSampleDraft({ foodItem: val }), [updateSampleDraft]);
+  const setQuantityText = useCallback(
+    (val: string) => updateSampleDraft({ quantityText: val }),
+    [updateSampleDraft]
+  );
+  const setRetailCostRs = useCallback(
+    (val: string) => updateSampleDraft({ retailCostRs: val }),
+    [updateSampleDraft]
+  );
+  const setSampleDate = useCallback((val: string) => updateSampleDraft({ sampleDate: val }), [updateSampleDraft]);
 
   const shopMap = useMemo(() => new Map(shops.map((s) => [s.id, s])), [shops]);
   const caseBySample = useMemo(() => new Map(cases.filter((c) => c.sampleId).map((c) => [c.sampleId!, c])), [cases]);
+  const shopSelectOptions = useMemo(
+    () =>
+      shops.map((s) => ({
+        value: s.id,
+        label: s.shopName,
+        description: s.fssaiNo ? `FSSAI: ${s.fssaiNo}` : s.wardArea || undefined,
+      })),
+    [shops]
+  );
 
   const totalReimbursement = useMemo(
     () => samples.reduce((sum, s) => sum + (s.retailCostRs || 0), 0),
@@ -332,12 +351,8 @@ export default function SamplesPage() {
                   searchable
                   searchPlaceholder="Search shop name or FSSAI..."
                   value={shopId}
-                  onChange={(val) => setShopId(val)}
-                  options={shops.map((s) => ({
-                    value: s.id,
-                    label: s.shopName,
-                    description: s.fssaiNo ? `FSSAI: ${s.fssaiNo}` : s.wardArea || undefined,
-                  }))}
+                  onChange={setShopId}
+                  options={shopSelectOptions}
                 />
               </div>
               <div className="space-y-1">

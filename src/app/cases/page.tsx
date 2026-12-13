@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useLiveQuery } from 'dexie-react-hooks';
 import { Briefcase, CalendarPlus, Plus, Trash2, X } from 'lucide-react';
-import { useWorkspaceDrafts } from '@/context/WorkspaceContext';
+import { useFsoData } from '@/context/FsoDataContext';
+import { useWorkspaceSection } from '@/context/WorkspaceContext';
 import { db, daysDiffFromToday, formatDisplayDate, todayISO } from '@/lib/db';
 import { createCaseRecord, updateCaseRecord } from '@/lib/caseActions';
 import { downloadCalendarEventIcs } from '@/lib/caseExporter';
@@ -28,26 +28,54 @@ const CASE_STATUS_LABELS: Record<LegalCaseRecord['status'], string> = {
 };
 
 export default function CasesPage() {
-  const { drafts, updateSection } = useWorkspaceDrafts();
-  const shops = useLiveQuery(() => db.shops.orderBy('shopName').toArray(), [], []);
-  const samples = useLiveQuery(() => db.samples.toArray(), [], []);
-  const cases = useLiveQuery(() => db.cases.orderBy('createdAt').reverse().toArray(), [], []);
+  const { draft: caseDraft, update: updateCaseDraft } = useWorkspaceSection('cases');
+  const { shops, samples, cases } = useFsoData();
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const { modalOpen, shopId, sampleId, caseType, caseNumber, nextHearingDate, sec77LimitDate, notes } =
-    drafts.cases;
+    caseDraft;
 
-  const setModalOpen = (val: boolean) => updateSection('cases', { modalOpen: val });
-  const setShopId = (val: string) => updateSection('cases', { shopId: val });
-  const setSampleId = (val: string) => updateSection('cases', { sampleId: val });
-  const setCaseType = (val: LegalCaseRecord['caseType']) => updateSection('cases', { caseType: val });
-  const setCaseNumber = (val: string) => updateSection('cases', { caseNumber: val });
-  const setNextHearingDate = (val: string) => updateSection('cases', { nextHearingDate: val });
-  const setSec77LimitDate = (val: string) => updateSection('cases', { sec77LimitDate: val });
-  const setNotes = (val: string) => updateSection('cases', { notes: val });
+  const setModalOpen = useCallback((val: boolean) => updateCaseDraft({ modalOpen: val }), [updateCaseDraft]);
+  const setShopId = useCallback((val: string) => updateCaseDraft({ shopId: val }), [updateCaseDraft]);
+  const setSampleId = useCallback((val: string) => updateCaseDraft({ sampleId: val }), [updateCaseDraft]);
+  const setCaseType = useCallback(
+    (val: LegalCaseRecord['caseType']) => updateCaseDraft({ caseType: val }),
+    [updateCaseDraft]
+  );
+  const setCaseNumber = useCallback((val: string) => updateCaseDraft({ caseNumber: val }), [updateCaseDraft]);
+  const setNextHearingDate = useCallback(
+    (val: string) => updateCaseDraft({ nextHearingDate: val }),
+    [updateCaseDraft]
+  );
+  const setSec77LimitDate = useCallback(
+    (val: string) => updateCaseDraft({ sec77LimitDate: val }),
+    [updateCaseDraft]
+  );
+  const setNotes = useCallback((val: string) => updateCaseDraft({ notes: val }), [updateCaseDraft]);
 
   const shopMap = useMemo(() => new Map(shops.map((s) => [s.id, s])), [shops]);
   const sampleMap = useMemo(() => new Map(samples.map((s) => [s.id, s])), [samples]);
+  const shopSelectOptions = useMemo(
+    () =>
+      shops.map((s) => ({
+        value: s.id,
+        label: s.shopName,
+        description: s.fssaiNo ? `FSSAI: ${s.fssaiNo}` : s.wardArea || undefined,
+      })),
+    [shops]
+  );
+  const sampleSelectOptions = useMemo(
+    () => [
+      { value: '', label: 'None' },
+      ...samples
+        .filter((s) => s.shopId === shopId)
+        .map((s) => ({
+          value: s.id,
+          label: `${s.sampleCode} · ${s.foodItem}`,
+        })),
+    ],
+    [samples, shopId]
+  );
 
   async function handleSaveCase(e: React.FormEvent) {
     e.preventDefault();
@@ -228,7 +256,7 @@ export default function CasesPage() {
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 w-full sm:w-auto shrink-0">
                     {c.nextHearingDate && shop && (
                       <button
                         type="button"
@@ -288,12 +316,8 @@ export default function CasesPage() {
                   searchable
                   searchPlaceholder="Search shop name or FSSAI..."
                   value={shopId}
-                  onChange={(val) => setShopId(val)}
-                  options={shops.map((s) => ({
-                    value: s.id,
-                    label: s.shopName,
-                    description: s.fssaiNo ? `FSSAI: ${s.fssaiNo}` : s.wardArea || undefined,
-                  }))}
+                  onChange={setShopId}
+                  options={shopSelectOptions}
                 />
               </div>
               <div className="space-y-1">
@@ -319,16 +343,8 @@ export default function CasesPage() {
                   ariaLabel="Linked Sample"
                   menuTitle="Linked Sample"
                   value={sampleId}
-                  onChange={(val) => setSampleId(val)}
-                  options={[
-                    { value: '', label: 'None' },
-                    ...samples
-                      .filter((s) => s.shopId === shopId)
-                      .map((s) => ({
-                        value: s.id,
-                        label: `${s.sampleCode} · ${s.foodItem}`,
-                      })),
-                  ]}
+                  onChange={setSampleId}
+                  options={sampleSelectOptions}
                 />
               </div>
               <label className="space-y-1">

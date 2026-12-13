@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Bot,
   FileText,
@@ -18,8 +17,9 @@ import {
 import MarathiTextArea from '@/components/field/MarathiTextArea';
 import ModalPortal from '@/components/ui/ModalPortal';
 import ThemeSelect from '@/components/ui/ThemeSelect';
-import { useWorkspaceDrafts, type AgentChatTurn } from '@/context/WorkspaceContext';
-import { db, uid } from '@/lib/db';
+import { useFsoData } from '@/context/FsoDataContext';
+import { useWorkspaceSection, type AgentChatTurn } from '@/context/WorkspaceContext';
+import { uid } from '@/lib/db';
 import {
   buildOfflineFormattedDraft,
   runLocalAgentQuery,
@@ -50,8 +50,8 @@ const SUGGESTIONS = [
 
 export default function AgentPage() {
   const router = useRouter();
-  const { drafts, updateSection } = useWorkspaceDrafts();
-  const shops = useLiveQuery(() => db.shops.orderBy('shopName').toArray(), [], []);
+  const { draft: agentDraft, update: updateAgentDraft } = useWorkspaceSection('agent');
+  const { shops } = useFsoData();
 
   const {
     chatInput,
@@ -62,28 +62,51 @@ export default function AgentPage() {
     roughNotes,
     voiceLang,
     finalDraft,
-  } = drafts.agent;
+  } = agentDraft;
 
-  const setChatInput = (val: string) => updateSection('agent', { chatInput: val });
-  const setMessages = (
-    updater: ChatTurn[] | ((prev: ChatTurn[]) => ChatTurn[])
-  ) =>
-    updateSection('agent', (prev) => ({
-      ...prev,
-      messages: typeof updater === 'function' ? updater(prev.messages) : updater,
-    }));
-  const setDraftShopId = (val: string) => updateSection('agent', { draftShopId: val });
-  const setDraftDocType = (val: DocTemplateType) => updateSection('agent', { draftDocType: val });
-  const setDraftLang = (val: 'en' | 'mr' | 'bilingual') => updateSection('agent', { draftLang: val });
-  const setRoughNotes = (
-    updater: string | ((prev: string) => string)
-  ) =>
-    updateSection('agent', (prev) => ({
-      ...prev,
-      roughNotes: typeof updater === 'function' ? updater(prev.roughNotes) : updater,
-    }));
-  const setVoiceLang = (val: 'mr-IN' | 'en-IN') => updateSection('agent', { voiceLang: val });
-  const setFinalDraft = (val: string) => updateSection('agent', { finalDraft: val });
+  const setChatInput = useCallback((val: string) => updateAgentDraft({ chatInput: val }), [updateAgentDraft]);
+  const setMessages = useCallback(
+    (updater: ChatTurn[] | ((prev: ChatTurn[]) => ChatTurn[])) =>
+      updateAgentDraft((prev) => ({
+        ...prev,
+        messages: typeof updater === 'function' ? updater(prev.messages) : updater,
+      })),
+    [updateAgentDraft]
+  );
+  const setDraftShopId = useCallback((val: string) => updateAgentDraft({ draftShopId: val }), [updateAgentDraft]);
+  const setDraftDocType = useCallback(
+    (val: DocTemplateType) => updateAgentDraft({ draftDocType: val }),
+    [updateAgentDraft]
+  );
+  const setDraftLang = useCallback(
+    (val: 'en' | 'mr' | 'bilingual') => updateAgentDraft({ draftLang: val }),
+    [updateAgentDraft]
+  );
+  const setRoughNotes = useCallback(
+    (updater: string | ((prev: string) => string)) =>
+      updateAgentDraft((prev) => ({
+        ...prev,
+        roughNotes: typeof updater === 'function' ? updater(prev.roughNotes) : updater,
+      })),
+    [updateAgentDraft]
+  );
+  const setVoiceLang = useCallback(
+    (val: 'mr-IN' | 'en-IN') => updateAgentDraft({ voiceLang: val }),
+    [updateAgentDraft]
+  );
+  const setFinalDraft = useCallback((val: string) => updateAgentDraft({ finalDraft: val }), [updateAgentDraft]);
+
+  const shopSelectOptions = useMemo(
+    () =>
+      shops.length === 0
+        ? [{ value: '', label: 'No shops saved yet' }]
+        : shops.map((s) => ({
+            value: s.id,
+            label: s.shopName,
+            description: s.fssaiNo ? `FSSAI: ${s.fssaiNo}` : s.wardArea || undefined,
+          })),
+    [shops]
+  );
 
   const [mobilePane, setMobilePane] = useState<'chat' | 'draft'>('chat');
   const [listening, setListening] = useState(false);
@@ -259,38 +282,44 @@ export default function AgentPage() {
       </div>
 
       <section
-        className={`${mobilePane === 'chat' ? 'block' : 'hidden'} lg:h-full lg:flex lg:flex-col lg:min-h-0 fso-card rounded-2xl p-4 space-y-3`}
+        className={`${mobilePane === 'chat' ? 'block' : 'hidden'} min-w-0 lg:h-full lg:flex lg:flex-col lg:min-h-0 fso-card rounded-2xl p-3.5 sm:p-4 space-y-2.5 sm:space-y-3`}
       >
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-brand-soft text-brand ring-1 ring-brand-border">
-              <Bot className="w-5 h-5" />
+        <div className="shrink-0 flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div className="p-2 rounded-xl bg-brand-soft text-brand ring-1 ring-brand-border shrink-0">
+              <Bot className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div>
-              <h1 className="text-base font-bold text-ink">Smart Assistant — Ask Anything About Your Shops &amp; PDFs</h1>
-              <p className="text-xs text-ink-muted">Tap a quick question below or type a shop name — searches offline safely.</p>
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-bold text-ink truncate">
+                <span className="sm:hidden">Smart Assistant</span>
+                <span className="hidden sm:inline">Smart Assistant — Ask Shops &amp; PDFs</span>
+              </h1>
+              <p className="text-[11px] sm:text-xs text-ink-muted line-clamp-1">
+                Tap a question or type a shop name — searches offline safely.
+              </p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-success-bg text-success-ink border border-success-border">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            Zero Data Leaves Phone
+          <span className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-semibold bg-success-bg text-success-ink border border-success-border shrink-0">
+            <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+            <span className="xl:hidden">Offline</span>
+            <span className="hidden xl:inline">Zero Data Leaves Phone</span>
           </span>
         </div>
 
-        <div className="shrink-0 flex flex-wrap gap-1.5">
+        <div className="shrink-0 flex overflow-x-auto no-scrollbar sm:flex-wrap gap-1.5 pb-0.5">
           {SUGGESTIONS.map((s) => (
             <button
               key={s}
               type="button"
               onClick={() => handleAskVault(s)}
-              className="fso-row-card px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-muted text-ink-secondary border border-line-subtle hover:border-brand hover:text-brand-ink cursor-pointer"
+              className="fso-row-card whitespace-nowrap shrink-0 sm:whitespace-normal px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-muted text-ink-secondary border border-line-subtle hover:border-brand hover:text-brand-ink cursor-pointer"
             >
               {s}
             </button>
           ))}
         </div>
 
-        <div className="lg:flex-1 lg:min-h-0 space-y-2 max-h-72 lg:max-h-none overflow-y-auto pane-scroll p-3 rounded-xl bg-surface-muted/85 border border-line-subtle fso-stagger">
+        <div className="lg:flex-1 space-y-2 min-h-[250px] max-h-[52dvh] lg:min-h-0 lg:max-h-none overflow-y-auto pane-scroll p-3 rounded-xl bg-surface-muted/85 border border-line-subtle fso-stagger">
           {messages.map((m) => (
             <div
               key={m.id}
@@ -330,11 +359,11 @@ export default function AgentPage() {
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
             placeholder="Ask e.g. 'Show shops with Notice Answers' or type a shop/food name..."
-            className="flex-1 px-3 py-2 rounded-xl border border-line bg-surface-muted text-xs text-ink focus:bg-surface focus:outline-none focus:border-brand"
+            className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-line bg-surface-muted text-xs text-ink focus:bg-surface focus:outline-none focus:border-brand"
           />
           <button
             type="submit"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover hover:-translate-y-0.5 transition-all cursor-pointer shadow-xs"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover hover:-translate-y-0.5 transition-all cursor-pointer shadow-xs shrink-0"
           >
             <Send className="w-3.5 h-3.5" />
             Ask
@@ -343,22 +372,25 @@ export default function AgentPage() {
       </section>
 
       <section
-        className={`${mobilePane === 'draft' ? 'block' : 'hidden'} lg:block lg:h-full lg:overflow-y-auto pane-scroll fso-card rounded-2xl p-4 space-y-3 relative`}
+        className={`${mobilePane === 'draft' ? 'block' : 'hidden'} min-w-0 lg:block lg:h-full lg:overflow-y-auto pane-scroll fso-card rounded-2xl p-3.5 sm:p-4 space-y-3 relative`}
       >
-        <div className="flex items-center gap-2.5">
-          <div className="p-2 rounded-xl bg-amber-500/10 text-amber-600 ring-1 ring-amber-500/20">
-            <Sparkles className="w-5 h-5" />
+        <div className="flex items-start gap-2.5">
+          <div className="p-2 rounded-xl bg-amber-500/10 text-amber-600 ring-1 ring-amber-500/20 shrink-0">
+            <Sparkles className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
-          <div>
-            <h2 className="text-base font-bold text-ink">Rough Notes / Voice &rarr; Formal Notice or Panchnama</h2>
-            <p className="text-xs text-ink-muted">
-              Speak in Marathi/English or type rough bullet notes. Sensitive names/phones are masked and previewed before any online AI call.
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-bold text-ink">
+              <span className="sm:hidden">Voice &rarr; Formal Notice / Panchnama</span>
+              <span className="hidden sm:inline">Rough Notes / Voice &rarr; Formal Notice or Panchnama</span>
+            </h2>
+            <p className="text-[11px] sm:text-xs text-ink-muted">
+              Speak in Marathi/English or type rough bullet notes. Sensitive details stay masked before any AI call.
             </p>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-          <div className="space-y-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+          <div className="space-y-1 sm:col-span-2">
             <span className="font-semibold text-ink-secondary block">Shop (Optional)</span>
             <ThemeSelect
               size="md"
@@ -368,15 +400,7 @@ export default function AgentPage() {
               searchPlaceholder="Search shop name..."
               value={draftShopId || shops[0]?.id || ''}
               onChange={(val) => setDraftShopId(val)}
-              options={
-                shops.length === 0
-                  ? [{ value: '', label: 'No shops saved yet' }]
-                  : shops.map((s) => ({
-                      value: s.id,
-                      label: s.shopName,
-                      description: s.fssaiNo ? `FSSAI: ${s.fssaiNo}` : s.wardArea || undefined,
-                    }))
-              }
+              options={shopSelectOptions}
             />
           </div>
           <div className="space-y-1">
@@ -452,24 +476,26 @@ export default function AgentPage() {
             className="w-full px-3 py-2 rounded-xl border border-line bg-surface-muted text-ink text-xs"
           />
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={!roughNotes.trim()}
               onClick={handleOpenMaskPreview}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-40 cursor-pointer"
             >
-              <ShieldCheck className="w-4 h-4" />
-              Prepare Draft (Masked Preview)
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span className="sm:hidden truncate">Prepare AI Draft</span>
+              <span className="hidden sm:inline">Prepare Draft (Masked Preview)</span>
             </button>
             <button
               type="button"
               disabled={!roughNotes.trim()}
               onClick={handleDraftOffline}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-surface-muted text-ink border border-line hover:opacity-85 disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-semibold bg-surface-muted text-ink border border-line hover:opacity-85 disabled:opacity-40 cursor-pointer"
             >
-              <WifiOff className="w-3.5 h-3.5" />
-              Format Offline Directly
+              <WifiOff className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden truncate">Format Offline</span>
+              <span className="hidden sm:inline">Format Offline Directly</span>
             </button>
           </div>
         </div>
@@ -482,7 +508,7 @@ export default function AgentPage() {
 
         {finalDraft && (
           <div className="p-3.5 rounded-xl bg-surface-muted border border-line-subtle space-y-2.5">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-ink">Generated Formal Wording (Editable)</span>
               <button
                 type="button"

@@ -345,38 +345,52 @@ export async function changeSampleStatus(id: string, status: SampleStatus): Prom
 
 /**
  * Groups duplicate shops sharing normalized core name or trailing 11-digit FSSAI license.
+ * Pre-computes normalized keys in O(N) once before matching.
  */
 export function findDuplicateShopClusters(shops: FboShop[]): FboShop[][] {
+  if (shops.length < 2) return [];
+  const prep = shops.map((shop) => {
+    const key = normalizeShopKey(shop.shopName);
+    const lic = shop.fssaiNo.replace(/\D/g, '');
+    const tail11 = lic.length >= 12 ? lic.slice(-11) : '';
+    return { shop, key, lic, tail11 };
+  });
+
   const clusters: FboShop[][] = [];
   const visited = new Set<string>();
 
-  for (let i = 0; i < shops.length; i++) {
-    const anchor = shops[i];
-    if (visited.has(anchor.id)) continue;
+  for (let i = 0; i < prep.length; i++) {
+    const a = prep[i];
+    if (visited.has(a.shop.id)) continue;
 
-    const group: FboShop[] = [anchor];
-    const anchorKey = normalizeShopKey(anchor.shopName);
-    const anchorLic = anchor.fssaiNo.replace(/\D/g, '');
+    const group: FboShop[] = [a.shop];
+    const hasKey = a.key.length >= 4;
+    const hasLic = Boolean(a.tail11);
+    if (!hasKey && !hasLic) {
+      visited.add(a.shop.id);
+      continue;
+    }
 
-    for (let j = i + 1; j < shops.length; j++) {
-      const cand = shops[j];
-      if (visited.has(cand.id)) continue;
-      const candKey = normalizeShopKey(cand.shopName);
-      const candLic = cand.fssaiNo.replace(/\D/g, '');
+    for (let j = i + 1; j < prep.length; j++) {
+      const b = prep[j];
+      if (visited.has(b.shop.id)) continue;
 
-      const sameKey = anchorKey.length >= 4 && (anchorKey === candKey || anchorKey.includes(candKey) || candKey.includes(anchorKey));
+      const sameKey =
+        hasKey &&
+        b.key.length >= 4 &&
+        (a.key === b.key || a.key.includes(b.key) || b.key.includes(a.key));
       const sameLic =
-        anchorLic.length >= 12 &&
-        candLic.length >= 12 &&
-        (anchorLic === candLic || anchorLic.endsWith(candLic.slice(-11)) || candLic.endsWith(anchorLic.slice(-11)));
+        hasLic &&
+        Boolean(b.tail11) &&
+        (a.lic === b.lic || a.lic.endsWith(b.tail11) || b.lic.endsWith(a.tail11));
 
       if (sameKey || sameLic) {
-        group.push(cand);
-        visited.add(cand.id);
+        group.push(b.shop);
+        visited.add(b.shop.id);
       }
     }
 
-    visited.add(anchor.id);
+    visited.add(a.shop.id);
     if (group.length > 1) clusters.push(group);
   }
   return clusters;

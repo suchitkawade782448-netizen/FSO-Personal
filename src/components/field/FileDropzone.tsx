@@ -1,16 +1,20 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
+import dynamic from 'next/dynamic';
 import { Camera, CheckCircle2, ChevronDown, ChevronUp, FileUp, Loader2, Pencil, Plus, ScanText, Sparkles, X } from 'lucide-react';
-import RegisterImportModal from '@/components/field/RegisterImportModal';
 import ThemeSelect from '@/components/ui/ThemeSelect';
+import { useFsoData } from '@/context/FsoDataContext';
 import { db, formatBytes, todayISO, uid } from '@/lib/db';
 import { prepareDroppedFiles, saveStagedFileToVault, type StagedDropItem } from '@/lib/fileActions';
 import { isExtractedPdfTextGarbled } from '@/lib/fileExtractor';
 import { parseImprovementRegisterFile, type ParsedImprovementRegisterResult } from '@/lib/registerParser';
 import { runScanOcrOnFile } from '@/lib/scanOcr';
 import { DOC_CATEGORY_OPTIONS, type DocCategory, type FboShop } from '@/lib/types';
+
+const RegisterImportModal = dynamic(() => import('@/components/field/RegisterImportModal'), {
+  ssr: false,
+});
 
 export default function FileDropzone({
   shops,
@@ -42,7 +46,7 @@ export default function FileDropzone({
     parsed: ParsedImprovementRegisterResult;
     fileName: string;
   } | null>(null);
-  const profile = useLiveQuery(() => db.profile.get('default'), []);
+  const { profile } = useFsoData();
 
   function toggleStagedEdit(tempId: string) {
     setExpandedEditIds((prev) => ({ ...prev, [tempId]: !prev[tempId] }));

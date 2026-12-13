@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import {
@@ -51,7 +51,7 @@ function getStageDotClass(state: WorkflowStageState, active: boolean): string {
   }
 }
 
-export default function TopNavBar({
+const TopNavBar = memo(function TopNavBar({
   pathname,
   guidance,
   profile,
@@ -333,4 +333,6 @@ export default function TopNavBar({
         )}
     </div>
   );
-}
+});
+
+export default TopNavBar;
