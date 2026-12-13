@@ -313,16 +313,17 @@ export default function ImprovementRegisterPanel({
       {/* Mobile-Sticky Organized Header, Action Toolbar, Tabs & Search */}
       <div className="sticky top-[95px] z-10 md:static shrink-0 bg-canvas -mx-3 px-3 pt-1 pb-1.5 border-b border-line-subtle/50 md:bg-transparent md:mx-0 md:px-0 md:pt-0 md:pb-0 md:border-b-0">
         <div className="fso-card bg-surface rounded-2xl border border-line-subtle p-2.5 sm:p-3.5 space-y-2">
+          {/* Row 1: Title + Unclipped FSO Name + Primary Report Action on Desktop */}
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-            <div className="min-w-0 flex items-center justify-between gap-2 sm:block">
-              <h2 className="text-xs sm:text-base font-bold text-ink flex items-center gap-1.5 sm:gap-2 truncate">
+            <div className="min-w-0 flex flex-wrap items-center justify-between sm:justify-start gap-x-3 gap-y-1">
+              <h2 className="text-xs sm:text-base font-bold text-ink flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
                 <ClipboardCheck className="w-4 h-4 text-brand shrink-0" />
-                <span className="sm:hidden truncate">Zone Register</span>
+                <span className="sm:hidden">Zone Register</span>
                 <span className="hidden sm:inline">Zone Improvement Register</span>
               </h2>
-              <div className="flex items-center gap-1.5 text-[11px] text-ink-muted shrink-0">
+              <div className="flex items-center gap-1.5 text-[11px] text-ink-muted whitespace-nowrap">
                 <span className="hidden sm:inline">My FSO:</span>
-                <strong className="text-brand-ink truncate max-w-[115px] sm:max-w-none">
+                <strong className="text-brand-ink">
                   {activeOfficer || 'Pick FSO'}
                 </strong>
                 <button
@@ -335,82 +336,101 @@ export default function ImprovementRegisterPanel({
                 >
                   {editingMyOfficer ? 'Close' : activeOfficer ? 'Change' : 'Set'}
                 </button>
-                <span className="hidden md:inline">· Excel + Manual + PDF/Word</span>
+                <span className="hidden xl:inline">· Excel + Manual + PDF/Word</span>
               </div>
             </div>
 
-            {/* Clean 2x2 Action Grid on Mobile & Wrapped Toolbar on Desktop */}
-            <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center">
+            <button
+              type="button"
+              disabled={inspections.length === 0}
+              onClick={() =>
+                setReportPreviewOpen({
+                  scope: officerFilter === 'all' ? 'all' : 'my',
+                  status:
+                    stageFilter === 'completed_closed'
+                      ? 'completed'
+                      : stageFilter === 'all'
+                        ? 'all'
+                        : 'pending',
+                })
+              }
+              className="hidden sm:inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>View &amp; Download Report</span>
+            </button>
+          </div>
+
+          {/* Row 2: Clean 2-col Action Grid on Mobile & Single Unified Toolbar Row on Desktop */}
+          <div className="grid grid-cols-2 gap-1.5 w-full sm:flex sm:flex-wrap sm:items-center">
+            <button
+              type="button"
+              onClick={() => setEditorTarget({ mode: 'new' })}
+              className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5 text-brand shrink-0" />
+              <span>Add Row</span>
+            </button>
+            {onTriggerUploadRegister && (
               <button
                 type="button"
-                onClick={() => setEditorTarget({ mode: 'new' })}
+                onClick={onTriggerUploadRegister}
                 className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer whitespace-nowrap"
               >
-                <Plus className="w-3.5 h-3.5 text-brand shrink-0" />
-                <span>Add Row</span>
+                <Upload className="w-3.5 h-3.5 text-brand shrink-0" />
+                <span>Upload Excel</span>
               </button>
-              {onTriggerUploadRegister && (
-                <button
-                  type="button"
-                  onClick={onTriggerUploadRegister}
-                  className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer whitespace-nowrap"
-                >
-                  <Upload className="w-3.5 h-3.5 text-brand shrink-0" />
-                  <span>Upload Excel</span>
-                </button>
-              )}
-              {registerExcelFiles.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setPreviewExcelFile(registerExcelFiles[0])}
-                  className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer whitespace-nowrap"
-                  title={`View/Edit ${registerExcelFiles[0].fileName}`}
-                >
-                  <ExternalLink className="w-3.5 h-3.5 text-brand shrink-0" />
-                  <span>Edit Excel ({registerExcelFiles.length})</span>
-                </button>
-              )}
+            )}
+            {registerExcelFiles.length > 0 && (
               <button
                 type="button"
-                onClick={() => setHistoryOpen(true)}
+                onClick={() => setPreviewExcelFile(registerExcelFiles[0])}
                 className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer whitespace-nowrap"
-                title="View Smart Excel Import History & Deferred Review Queue"
+                title={`View/Edit ${registerExcelFiles[0].fileName}`}
               >
-                <History className="w-3.5 h-3.5 text-brand shrink-0" />
-                <span>Import History</span>
+                <ExternalLink className="w-3.5 h-3.5 text-brand shrink-0" />
+                <span>Edit Excel ({registerExcelFiles.length})</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setMasterDeleteOpen(true)}
-                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-danger-bg/50 border border-danger-border/70 text-danger-ink hover:bg-danger-bg cursor-pointer whitespace-nowrap"
-                title="Master Delete — Reset Improvement Register & Upload Fresh Excel"
-              >
-                <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                <span>Master Delete</span>
-              </button>
-              <button
-                type="button"
-                disabled={inspections.length === 0}
-                onClick={() =>
-                  setReportPreviewOpen({
-                    scope: officerFilter === 'all' ? 'all' : 'my',
-                    status:
-                      stageFilter === 'completed_closed'
-                        ? 'completed'
-                        : stageFilter === 'all'
-                          ? 'all'
-                          : 'pending',
-                  })
-                }
-                className={`${
-                  registerExcelFiles.length > 0 ? '' : 'col-span-2 sm:col-span-1'
-                } inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap`}
-              >
-                <Download className="w-3.5 h-3.5 shrink-0" />
-                <span className="sm:hidden">View Register</span>
-                <span className="hidden sm:inline">View &amp; Download Report</span>
-              </button>
-            </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(true)}
+              className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer whitespace-nowrap"
+              title="View Smart Excel Import History & Deferred Review Queue"
+            >
+              <History className="w-3.5 h-3.5 text-brand shrink-0" />
+              <span>Import History</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMasterDeleteOpen(true)}
+              className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-danger-bg/50 border border-danger-border/70 text-danger-ink hover:bg-danger-bg cursor-pointer whitespace-nowrap"
+              title="Master Delete — Reset Improvement Register & Upload Fresh Excel"
+            >
+              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Master Delete</span>
+            </button>
+            <button
+              type="button"
+              disabled={inspections.length === 0}
+              onClick={() =>
+                setReportPreviewOpen({
+                  scope: officerFilter === 'all' ? 'all' : 'my',
+                  status:
+                    stageFilter === 'completed_closed'
+                      ? 'completed'
+                      : stageFilter === 'all'
+                        ? 'all'
+                        : 'pending',
+                })
+              }
+              className={`sm:hidden ${
+                registerExcelFiles.length > 0 ? '' : 'col-span-2'
+              } inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap`}
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>View Register</span>
+            </button>
           </div>
 
           {/* Inline Officer Switcher (Only Shown When Clicked) */}
