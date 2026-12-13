@@ -59,6 +59,7 @@ export interface ParsedImprovementRegisterRow {
   closedOnFoscos: boolean;
   stage: RegisterStage;
   isCompleted: boolean;
+  isFsoBlank: boolean;
   dataQualityNotes: string[];
 }
 
@@ -66,6 +67,8 @@ export interface ParsedImprovementRegisterResult {
   sheetName: string;
   detectedFsoNames: string[];
   fsoCounts: Record<string, number>;
+  blankFsoRowCount: number;
+  blankFsoSampleFirms: string[];
   rows: ParsedImprovementRegisterRow[];
   skippedDuplicateSheets: string[];
   stageCounts: Record<RegisterStage, number>;
@@ -539,6 +542,8 @@ export function parseImprovementRegisterWorksheets(
 
   const rows: ParsedImprovementRegisterRow[] = [];
   const fsoCounts: Record<string, number> = {};
+  let blankFsoRowCount = 0;
+  const blankFsoSampleFirms: string[] = [];
   const stageCounts: Record<RegisterStage, number> = {
     completed_closed: 0,
     followup_done_pending_close: 0,
@@ -617,14 +622,25 @@ export function parseImprovementRegisterWorksheets(
     }
 
     const firmParsed = parseFirmAndAddressBlock(rawFirmAndAddress);
-    const normalizedFso = fsoName || 'Unassigned FSO';
-    fsoCounts[normalizedFso] = (fsoCounts[normalizedFso] || 0) + 1;
+    const trimmedFso = fsoName.trim();
+    const isFsoBlank = !trimmedFso || /^unassigned(\s+fso)?$/i.test(trimmedFso);
+    const normalizedFso = isFsoBlank ? '' : trimmedFso;
+    if (isFsoBlank) {
+      blankFsoRowCount++;
+      dataQualityNotes.push('Blank FSO Name — assign later');
+      if (blankFsoSampleFirms.length < 10) {
+        blankFsoSampleFirms.push(firmParsed.shopName);
+      }
+    } else {
+      fsoCounts[normalizedFso] = (fsoCounts[normalizedFso] || 0) + 1;
+    }
     stageCounts[stage]++;
 
     rows.push({
       rowNumber: r + 1,
       srNo,
       fsoName: normalizedFso,
+      isFsoBlank,
       inspectionDateIso: inspDate.primaryIso,
       inspectionDateRaw: inspDate.rawText,
       rawFirmAndAddress,
@@ -665,6 +681,8 @@ export function parseImprovementRegisterWorksheets(
     sheetName: matchedSheet.name,
     detectedFsoNames: Object.keys(fsoCounts).sort(),
     fsoCounts,
+    blankFsoRowCount,
+    blankFsoSampleFirms,
     rows,
     skippedDuplicateSheets: worksheets.filter((w) => w.name !== matchedSheet!.name).map((w) => w.name),
     stageCounts,

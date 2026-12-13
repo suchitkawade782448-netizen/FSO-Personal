@@ -30,23 +30,25 @@ export default function RegisterImportModal({
   );
   const [customOfficer, setCustomOfficer] = useState('');
   const [useCustom, setUseCustom] = useState(false);
+  const [skipOfficerSelection, setSkipOfficerSelection] = useState(false);
+  const [fillBlankWithSelected, setFillBlankWithSelected] = useState(false);
   const [saveCleanExcelToVault, setSaveCleanExcelToVault] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const effectiveOfficer = (useCustom ? customOfficer : selectedOfficer).trim();
+  const effectiveOfficer = skipOfficerSelection
+    ? ''
+    : (useCustom ? customOfficer : selectedOfficer).trim();
   const dataQualityCount = parsed.rows.filter((r) => r.dataQualityNotes.length > 0).length;
   const openCount = parsed.rows.length - parsed.stageCounts.completed_closed;
 
   async function handleConfirmImport() {
-    if (!effectiveOfficer) {
-      setError('Please pick or enter your FSO name so your cases & Telegram alerts filter properly.');
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
-      const summary = await importImprovementRegisterToDb(parsed, effectiveOfficer);
+      const summary = await importImprovementRegisterToDb(parsed, effectiveOfficer, {
+        fillBlankFsoWithSelected: Boolean(fillBlankWithSelected && effectiveOfficer),
+      });
 
       if (saveCleanExcelToVault) {
         try {
@@ -105,7 +107,9 @@ export default function RegisterImportModal({
             docCategory: 'excel_register',
             extractedText: `${fileName} · ${parsed.rows.length} rows (${parsed.detectedFsoNames.join(', ')})`,
             extractedMeta: { guessedCategory: 'excel_register' },
-            notes: `Imported ${parsed.rows.length} register rows as ${effectiveOfficer}`,
+            notes: effectiveOfficer
+              ? `Imported ${parsed.rows.length} register rows as ${effectiveOfficer}`
+              : `Imported ${parsed.rows.length} register rows (FSO selection skipped — assign later)`,
             blob: cleanBlob,
             createdAt: now,
           });
@@ -186,24 +190,60 @@ export default function RegisterImportModal({
           )}
         </div>
 
+        {/* Blank FSO Name Validation Alert */}
+        {parsed.blankFsoRowCount > 0 && (
+          <div className="p-3 rounded-xl bg-warning-bg border border-warning-border text-warning-ink space-y-2 text-xs">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="space-y-1 min-w-0">
+                <div className="font-bold">
+                  Validation: {parsed.blankFsoRowCount} Firm(s) Have Blank &ldquo;FSO Name&rdquo;
+                </div>
+                <p className="text-[11px]">
+                  Flagged firms:{' '}
+                  <strong>
+                    {parsed.blankFsoSampleFirms.slice(0, 5).join(', ')}
+                    {parsed.blankFsoRowCount > 5
+                      ? ` (+${parsed.blankFsoRowCount - 5} more)`
+                      : ''}
+                  </strong>
+                  . You can continue importing now and assign officer names anytime from Shop Folders or Improvement Register.
+                </p>
+              </div>
+            </div>
+            {effectiveOfficer && (
+              <label className="flex items-center gap-2 text-[11px] font-semibold cursor-pointer pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={fillBlankWithSelected}
+                  onChange={(e) => setFillBlankWithSelected(e.target.checked)}
+                  className="accent-brand"
+                />
+                <span>Assign those {parsed.blankFsoRowCount} blank row(s) to {effectiveOfficer} automatically</span>
+              </label>
+            )}
+          </div>
+        )}
+
         {/* Step 1: Pick Her Officer Name */}
         <div className="space-y-2 text-xs">
           <div className="flex items-center gap-1.5 font-bold text-ink">
             <UserCheck className="w-4 h-4 text-brand" />
-            <span>Step 1: Pick Your FSO Name (from this Excel)</span>
+            <span>Step 1: Pick Your FSO Name (or Continue Without Name)</span>
           </div>
           <p className="text-[11px] text-ink-muted">
-            Your dashboard, Telegram alerts, and default report will focus on your name — plus any other FSO complaints you tag to your name later.
+            Shop Folders, Telegram alerts, and your default report will automatically filter to your selected name — or skip to view all and assign later.
           </p>
 
           <div className="flex flex-wrap gap-1.5">
             {parsed.detectedFsoNames.map((fso) => {
-              const active = !useCustom && selectedOfficer === fso;
+              const active = !skipOfficerSelection && !useCustom && selectedOfficer === fso;
               return (
                 <button
                   key={fso}
                   type="button"
                   onClick={() => {
+                    setSkipOfficerSelection(false);
                     setUseCustom(false);
                     setSelectedOfficer(fso);
                   }}
@@ -219,18 +259,32 @@ export default function RegisterImportModal({
             })}
             <button
               type="button"
-              onClick={() => setUseCustom(true)}
+              onClick={() => {
+                setSkipOfficerSelection(false);
+                setUseCustom(true);
+              }}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
-                useCustom
+                !skipOfficerSelection && useCustom
                   ? 'bg-brand text-brand-fg border-brand shadow-xs'
                   : 'bg-surface-muted text-ink-secondary border-line-subtle hover:border-brand'
               }`}
             >
               + Other / My Name
             </button>
+            <button
+              type="button"
+              onClick={() => setSkipOfficerSelection(true)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                skipOfficerSelection
+                  ? 'bg-action-dark text-action-dark-fg border-action-dark shadow-xs'
+                  : 'bg-surface-muted text-ink-secondary border-line-subtle hover:border-line'
+              }`}
+            >
+              Continue Without Name
+            </button>
           </div>
 
-          {useCustom && (
+          {!skipOfficerSelection && useCustom && (
             <input
               type="text"
               value={customOfficer}
@@ -272,7 +326,11 @@ export default function RegisterImportModal({
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
           >
             <CheckCircle2 className="w-4 h-4" />
-            {busy ? 'Importing & Merging...' : `Import ${parsed.rows.length} Rows as ${effectiveOfficer || 'FSO'}`}
+            {busy
+              ? 'Importing & Merging...'
+              : effectiveOfficer
+                ? `Import ${parsed.rows.length} Rows as ${effectiveOfficer}`
+                : `Continue & Import ${parsed.rows.length} Rows`}
           </button>
         </div>
       </div>

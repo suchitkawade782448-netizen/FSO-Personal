@@ -4,7 +4,9 @@ import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  AlertTriangle,
   Archive,
+  ArrowLeft,
   CheckCircle2,
   ClipboardCheck,
   FileSpreadsheet,
@@ -35,7 +37,15 @@ import {
 import { parseShopsFromSpreadsheet } from '@/lib/fileExtractor';
 import { normalizeSearchText } from '@/lib/marathiTools';
 import { parseImprovementRegisterFile, type ParsedImprovementRegisterResult } from '@/lib/registerParser';
-import { collectKnownOfficerNames, tagShopToOfficer, untagShopFromOfficer } from '@/lib/registerSync';
+import {
+  collectKnownOfficerNames,
+  getEffectiveShopOfficer,
+  isBlankOfficerName,
+  isShopForOfficer,
+  normalizeOfficerKey,
+  tagShopToOfficer,
+  untagShopFromOfficer,
+} from '@/lib/registerSync';
 import { DOC_CATEGORY_OPTIONS, type FboShop, type InspectionRecord, type ShopNoticeStatus, type StoredFile } from '@/lib/types';
 
 type FilterTab = FbosFilterTab;
@@ -48,6 +58,81 @@ const STATUS_BADGE: Record<ShopNoticeStatus, { label: string; cls: string }> = {
   closed: { label: 'Complied & Closed', cls: 'bg-success-bg text-success-ink border-success-border' },
   escalated: { label: 'Escalated to DO', cls: 'bg-danger-bg text-danger-ink border-danger-border' },
 };
+
+const DOC_GROUP_BUCKETS: {
+  id: 'fso' | 'fbo' | 'media';
+  title: string;
+  categories: Set<StoredFile['docCategory']>;
+}[] = [
+  {
+    id: 'fso',
+    title: 'FSO Notices, Inspections & Legal Reports',
+    categories: new Set([
+      'portal_inspection',
+      'notice_sec32',
+      'panchnama',
+      'seizure_memo',
+      'form_va',
+      'form_vi',
+      'lab_report',
+    ]),
+  },
+  {
+    id: 'fbo',
+    title: 'FBO Replies, Annexures & Compliance Logs',
+    categories: new Set([
+      'fbo_answers',
+      'annexure_list',
+      'self_audit_checklist',
+      'cleaning_checklist',
+      'temp_log_checklist',
+    ]),
+  },
+  {
+    id: 'media',
+    title: 'Spot Photos, Bills & Other Documents',
+    categories: new Set(['photo', 'purchase_bill', 'dispatch_slip', 'excel_register', 'other']),
+  },
+];
+
+function FileCardIcon({ file }: { file: StoredFile }) {
+  const isImage = file.mimeType.startsWith('image/');
+  const isSheet = file.fileExt === 'xlsx' || file.fileExt === 'csv';
+  const [thumbUrl, setThumbUrl] = useState<string>('');
+
+  useEffect(() => {
+    if (!isImage) return;
+    let cancelled = false;
+    const url = URL.createObjectURL(file.blob);
+    queueMicrotask(() => {
+      if (!cancelled) setThumbUrl(url);
+    });
+    return () => {
+      cancelled = true;
+      URL.revokeObjectURL(url);
+    };
+  }, [file, isImage]);
+
+  if (isImage && thumbUrl) {
+    return (
+      /* eslint-disable-next-line @next/next/no-img-element */
+      <img
+        src={thumbUrl}
+        alt={file.fileName}
+        className="w-10 h-10 rounded-lg object-cover border border-line shrink-0 bg-surface"
+      />
+    );
+  }
+  return (
+    <div className="w-10 h-10 rounded-lg bg-brand-soft/60 border border-brand-border/40 flex items-center justify-center shrink-0">
+      {isSheet ? (
+        <FileSpreadsheet className="w-4 h-4 text-brand" />
+      ) : (
+        <FileText className="w-4 h-4 text-brand" />
+      )}
+    </div>
+  );
+}
 
 function FbosCabinetInner() {
   const searchParams = useSearchParams();
@@ -100,6 +185,54 @@ function FbosCabinetInner() {
     [shops, inspections, myOfficerName]
   );
 
+  const [officerFilterOverride, setOfficerFilterOverride] = useState<'my' | 'unassigned' | 'all' | string | null>(
+    null
+  );
+
+  const officerCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    let blankCount = 0;
+    let myCount = 0;
+    for (const s of shops) {
+      const eff = getEffectiveShopOfficer(s);
+      if (!eff) {
+        blankCount++;
+      } else {
+        counts.set(eff, (counts.get(eff) || 0) + 1);
+      }
+      if (myOfficerName && isShopForOfficer(s, myOfficerName)) {
+        myCount++;
+      }
+    }
+    return {
+      myCount,
+      blankCount,
+      byOfficer: Array.from(counts.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([name, count]) => ({ name, count })),
+    };
+  }, [shops, myOfficerName]);
+
+  const initialShopBelongsElsewhere = useMemo(() => {
+    if (!initialShopId || !myOfficerName) return false;
+    const target = shops.find((s) => s.id === initialShopId);
+    return Boolean(target && !isShopForOfficer(target, myOfficerName));
+  }, [initialShopId, shops, myOfficerName]);
+
+  const officerFilter: 'my' | 'unassigned' | 'all' | string =
+    officerFilterOverride !== null
+      ? officerFilterOverride
+      : initialShopBelongsElsewhere
+        ? 'all'
+        : myOfficerName && officerCounts.myCount > 0
+          ? 'my'
+          : 'all';
+
+  const blankOfficerShops = useMemo(
+    () => shops.filter((s) => !getEffectiveShopOfficer(s)),
+    [shops]
+  );
+
   const [confirmDeleteShopId, setConfirmDeleteShopId] = useState<string | null>(null);
   const [visitModalOpen, setVisitModalOpen] = useState(false);
   const [editingVisit, setEditingVisit] = useState<InspectionRecord | null>(null);
@@ -110,6 +243,7 @@ function FbosCabinetInner() {
   const [viewMode, setViewMode] = useState<'folders' | 'register'>(() =>
     searchParams.get('view') === 'register' ? 'register' : 'folders'
   );
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(() => Boolean(initialShopId));
   const [pendingRegisterImport, setPendingRegisterImport] = useState<{
     parsed: ParsedImprovementRegisterResult;
     fileName: string;
@@ -156,9 +290,21 @@ function FbosCabinetInner() {
     return map;
   }, [inspections]);
 
+  const officerScopedShops = useMemo(() => {
+    if (officerFilter === 'all') return shops;
+    if (officerFilter === 'unassigned') {
+      return shops.filter((s) => !getEffectiveShopOfficer(s));
+    }
+    if (officerFilter === 'my') {
+      return myOfficerName ? shops.filter((s) => isShopForOfficer(s, myOfficerName)) : shops;
+    }
+    const targetKey = normalizeOfficerKey(officerFilter);
+    return shops.filter((s) => normalizeOfficerKey(getEffectiveShopOfficer(s)) === targetKey);
+  }, [shops, officerFilter, myOfficerName]);
+
   const filteredShops = useMemo(() => {
     const q = normalizeSearchText(search);
-    return shops.filter((s) => {
+    const list = officerScopedShops.filter((s) => {
       if (
         filterTab === 'action_due' &&
         s.noticeStatus !== 'notice_sent' &&
@@ -194,7 +340,8 @@ function FbosCabinetInner() {
         normalizeSearchText(s.ownerName).includes(q) ||
         normalizeSearchText(s.fssaiNo).includes(q) ||
         normalizeSearchText(s.wardArea).includes(q) ||
-        normalizeSearchText(s.address).includes(q)
+        normalizeSearchText(s.address).includes(q) ||
+        normalizeSearchText(getEffectiveShopOfficer(s)).includes(q)
       ) {
         return true;
       }
@@ -206,11 +353,18 @@ function FbosCabinetInner() {
           (f.notes && normalizeSearchText(f.notes).includes(q))
       );
     });
-  }, [shops, filterTab, search, filesByShop]);
+    // Flagged shops with blank FSO Name always appear first ("Flag those firm Names Starting")
+    return [...list].sort((a, b) => {
+      const aBlank = !getEffectiveShopOfficer(a) ? 0 : 1;
+      const bBlank = !getEffectiveShopOfficer(b) ? 0 : 1;
+      if (aBlank !== bBlank) return aBlank - bBlank;
+      return a.shopName.localeCompare(b.shopName);
+    });
+  }, [officerScopedShops, filterTab, search, filesByShop]);
 
   const tabCounts = useMemo(() => {
     const counts = {
-      all: shops.length,
+      all: officerScopedShops.length,
       actionDue: 0,
       cleanClosed: 0,
       notice_sent: 0,
@@ -218,7 +372,7 @@ function FbosCabinetInner() {
       none: 0,
       closed: 0,
     };
-    for (const s of shops) {
+    for (const s of officerScopedShops) {
       if (s.noticeStatus === 'notice_sent' || s.noticeStatus === 'overdue') {
         counts.notice_sent++;
         counts.actionDue++;
@@ -234,12 +388,13 @@ function FbosCabinetInner() {
       }
     }
     return counts;
-  }, [shops]);
+  }, [officerScopedShops]);
 
   const selectedShop = useMemo(() => {
-    const explicit = shops.find((s) => s.id === activeShopId);
-    if (explicit) return explicit;
-    return filteredShops[0] || null;
+    const inFiltered = filteredShops.find((s) => s.id === activeShopId);
+    if (inFiltered) return inFiltered;
+    if (filteredShops.length > 0) return filteredShops[0];
+    return shops.find((s) => s.id === activeShopId) || null;
   }, [shops, activeShopId, filteredShops]);
 
   const selectedFiles = useMemo(() => {
@@ -277,7 +432,7 @@ function FbosCabinetInner() {
 
   function openEditShopModal(shop: FboShop) {
     setEditingShopId(shop.id);
-    setShopAssigneeDraft(shop.taggedToFsoName || shop.assignedFsoName || myOfficerName || '');
+    setShopAssigneeDraft(getEffectiveShopOfficer(shop));
     setNewShop({
       shopName: shop.shopName,
       ownerName: shop.ownerName,
@@ -294,15 +449,15 @@ function FbosCabinetInner() {
     e.preventDefault();
     if (!newShop.shopName.trim()) return;
     const now = Date.now();
-    const cleanAssignee = shopAssigneeDraft.trim();
+    const cleanAssignee = isBlankOfficerName(shopAssigneeDraft) ? '' : shopAssigneeDraft.trim();
     if (editingShopId) {
       const prevShop = shops.find((s) => s.id === editingShopId);
+      const prevOrig = prevShop?.assignedFsoName && !isBlankOfficerName(prevShop.assignedFsoName) ? prevShop.assignedFsoName.trim() : '';
+      const nextAssigned = cleanAssignee ? (prevOrig || cleanAssignee) : undefined;
       const nextTagged =
-        cleanAssignee &&
-        prevShop?.assignedFsoName &&
-        prevShop.assignedFsoName.toLowerCase() !== cleanAssignee.toLowerCase()
+        cleanAssignee && prevOrig && prevOrig.toLowerCase() !== cleanAssignee.toLowerCase()
           ? cleanAssignee
-          : prevShop?.taggedToFsoName || undefined;
+          : undefined;
       await db.transaction('rw', [db.shops, db.inspections], async () => {
         await db.shops.update(editingShopId, {
           shopName: newShop.shopName.trim(),
@@ -312,7 +467,7 @@ function FbosCabinetInner() {
           wardArea: newShop.wardArea.trim(),
           address: newShop.address.trim(),
           category: newShop.category,
-          assignedFsoName: prevShop?.assignedFsoName || cleanAssignee || undefined,
+          assignedFsoName: nextAssigned,
           taggedToFsoName: nextTagged,
           updatedAt: now,
         });
@@ -321,9 +476,13 @@ function FbosCabinetInner() {
             .where('shopId')
             .equals(editingShopId)
             .modify((ins) => {
-              if (!ins.assignedFsoName) ins.assignedFsoName = cleanAssignee;
-              else if (ins.assignedFsoName.toLowerCase() !== cleanAssignee.toLowerCase()) {
+              if (!ins.assignedFsoName || isBlankOfficerName(ins.assignedFsoName)) {
+                ins.assignedFsoName = cleanAssignee;
+                ins.taggedToFsoName = undefined;
+              } else if (ins.assignedFsoName.toLowerCase() !== cleanAssignee.toLowerCase()) {
                 ins.taggedToFsoName = cleanAssignee;
+              } else {
+                ins.taggedToFsoName = undefined;
               }
               ins.updatedAt = now;
             });
@@ -344,7 +503,7 @@ function FbosCabinetInner() {
       wardArea: newShop.wardArea.trim(),
       address: newShop.address.trim(),
       category: newShop.category,
-      assignedFsoName: cleanAssignee || myOfficerName || undefined,
+      assignedFsoName: cleanAssignee || undefined,
       noticeStatus: 'none',
       createdAt: now,
       updatedAt: now,
@@ -473,9 +632,11 @@ function FbosCabinetInner() {
     }
   }
 
+  const hideMobileListHeader = viewMode === 'folders' && mobileDetailOpen && Boolean(selectedShop);
+
   return (
     <div className="space-y-3 lg:h-full lg:flex lg:flex-col lg:gap-3 lg:space-y-0 lg:min-h-0">
-      <section className="shrink-0 fso-card rounded-2xl p-3 sm:p-3.5 space-y-2.5">
+      <section className={`shrink-0 fso-card rounded-2xl p-3 sm:p-3.5 space-y-2.5 ${hideMobileListHeader ? 'hidden lg:block' : ''}`}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -555,20 +716,77 @@ function FbosCabinetInner() {
           </div>
         )}
 
+        {viewMode === 'folders' && blankOfficerShops.length > 0 && (
+          <div className="p-2.5 rounded-xl bg-warning-bg border border-warning-border text-xs text-warning-ink flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <strong>{blankOfficerShops.length} Shop(s) have Blank FSO Name:</strong>{' '}
+                <span className="font-medium">
+                  {blankOfficerShops.slice(0, 3).map((s) => s.shopName).join(', ')}
+                  {blankOfficerShops.length > 3 ? ` (+${blankOfficerShops.length - 3} more)` : ''}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {officerFilter !== 'unassigned' ? (
+                <button
+                  type="button"
+                  onClick={() => setOfficerFilterOverride('unassigned')}
+                  className="px-2.5 py-1 rounded-lg bg-surface text-ink border border-warning-border font-semibold hover:opacity-90 cursor-pointer text-[11px]"
+                >
+                  Show Flagged ({blankOfficerShops.length})
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setOfficerFilterOverride(myOfficerName ? 'my' : 'all')}
+                  className="px-2.5 py-1 rounded-lg bg-surface text-ink border border-line font-semibold hover:opacity-90 cursor-pointer text-[11px]"
+                >
+                  Back to {myOfficerName || 'All'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {viewMode === 'folders' && (
-        <div className="flex flex-col md:flex-row md:items-center gap-2">
-          <div className="relative flex-1">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-2">
+          <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search Shop, FSSAI No., Area, or words inside shop PDFs..."
+              placeholder="Search Shop, FSSAI No., FSO, Area, or words inside PDFs..."
               className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-line bg-surface-muted text-xs text-ink focus:bg-surface focus:outline-none focus:border-brand"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-surface-muted border border-line-subtle text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              aria-label="Filter shops by FSO officer"
+              value={officerFilter}
+              onChange={(e) => setOfficerFilterOverride(e.target.value)}
+              className="px-2.5 py-1.5 rounded-xl border border-line bg-surface-muted text-ink text-xs font-semibold focus:outline-none focus:border-brand cursor-pointer"
+            >
+              {myOfficerName && (
+                <option value="my">FSO: {myOfficerName} ({officerCounts.myCount})</option>
+              )}
+              {blankOfficerShops.length > 0 && (
+                <option value="unassigned">
+                  ⚠ Needs FSO Name ({blankOfficerShops.length})
+                </option>
+              )}
+              <option value="all">All Zone ({shops.length})</option>
+              {officerCounts.byOfficer.map((o) => (
+                <option key={o.name} value={o.name}>
+                  {o.name} ({o.count})
+                </option>
+              ))}
+            </select>
+
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-surface-muted border border-line-subtle text-[11px]">
             {(
               [
                 [
@@ -601,6 +819,7 @@ function FbosCabinetInner() {
                 {label}
               </button>
             ))}
+            </div>
           </div>
         </div>
         )}
@@ -618,7 +837,11 @@ function FbosCabinetInner() {
         </div>
       ) : (
       <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
-        <div className="lg:col-span-5 min-w-0 fso-card rounded-2xl p-2.5 space-y-2 max-h-[55vh] lg:max-h-none lg:h-full overflow-y-auto pane-scroll">
+        <div
+          className={`lg:col-span-5 min-w-0 fso-card rounded-2xl p-2.5 space-y-2 max-h-[72dvh] lg:max-h-none lg:h-full overflow-y-auto pane-scroll ${
+            mobileDetailOpen && selectedShop ? 'hidden lg:block' : 'block'
+          }`}
+        >
           {filteredShops.length === 0 ? (
             <div className="py-8 px-3 text-center text-xs text-ink-muted space-y-2">
               <FolderOpen className="w-8 h-8 text-ink-muted mx-auto opacity-50" />
@@ -630,16 +853,33 @@ function FbosCabinetInner() {
               const fCount = (filesByShop.get(shop.id) || []).length;
               const iCount = (inspectionsByShop.get(shop.id) || []).length;
               const active = selectedShop?.id === shop.id;
+              const effShopOfficer = getEffectiveShopOfficer(shop);
+              const isBlankFso = !effShopOfficer;
 
               return (
-                <button
+                <div
                   key={shop.id}
-                  type="button"
-                  onClick={() => setSelectedShopId(shop.id)}
-                  className={`fso-row-card w-full text-left p-3 rounded-xl border cursor-pointer space-y-1 ${
-                    active
-                      ? 'border-line bg-surface-muted shadow-xs'
-                      : 'border-line-subtle bg-surface hover:bg-surface-muted/70'
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    setSelectedShopId(shop.id);
+                    setMobileDetailOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedShopId(shop.id);
+                      setMobileDetailOpen(true);
+                    }
+                  }}
+                  className={`fso-row-card w-full text-left p-3 rounded-xl border cursor-pointer space-y-1.5 transition-colors ${
+                    isBlankFso
+                      ? active
+                        ? 'border-warning-border bg-warning-bg/50 shadow-xs'
+                        : 'border-warning-border/70 bg-warning-bg/25 hover:bg-warning-bg/45'
+                      : active
+                        ? 'border-line bg-surface-muted shadow-xs'
+                        : 'border-line-subtle bg-surface hover:bg-surface-muted/70'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2 min-w-0">
@@ -652,23 +892,44 @@ function FbosCabinetInner() {
                     {shop.fssaiNo ? `FSSAI: ${shop.fssaiNo} · ` : ''}
                     {shop.wardArea || shop.address || 'No area'}
                   </div>
-                  <div className="text-[11px] text-ink-secondary flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                    <span>{fCount} file(s)</span>
-                    <span>· {iCount} visit(s)</span>
-                    {(shop.taggedToFsoName || shop.assignedFsoName) && (
-                      <span className="text-brand-ink font-semibold">
-                        · {shop.taggedToFsoName || shop.assignedFsoName}
-                      </span>
+                  <div className="text-[11px] text-ink-secondary flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                      <span>{fCount} file(s)</span>
+                      <span>· {iCount} visit(s)</span>
+                      {effShopOfficer ? (
+                        <span className="text-brand-ink font-semibold">· {effShopOfficer}</span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-warning-bg text-warning-ink border border-warning-border text-[10px] font-bold">
+                          <AlertTriangle className="w-2.5 h-2.5" />
+                          Blank FSO Name
+                        </span>
+                      )}
+                      {shop.lastInspectedDate && <span>· Last: {formatDisplayDate(shop.lastInspectedDate)}</span>}
+                    </div>
+                    {isBlankFso && (
+                      <div onClick={(e) => e.stopPropagation()} className="shrink-0">
+                        <AssigneeSelect
+                          compact
+                          currentAssignee=""
+                          originalAssignee=""
+                          myOfficerName={myOfficerName}
+                          knownOfficers={knownOfficers}
+                          onAssign={(name) => tagShopToOfficer(shop.id, name, 'Assigned blank FSO shop')}
+                        />
+                      </div>
                     )}
-                    {shop.lastInspectedDate && <span>· Last: {formatDisplayDate(shop.lastInspectedDate)}</span>}
                   </div>
-                </button>
+                </div>
               );
             })
           )}
         </div>
 
-        <div className="lg:col-span-7 min-w-0 fso-card rounded-2xl p-3.5 sm:p-4 lg:h-full lg:flex lg:flex-col lg:min-h-0 space-y-3 lg:space-y-0">
+        <div
+          className={`lg:col-span-7 min-w-0 fso-card rounded-2xl p-3.5 sm:p-4 lg:h-full lg:flex lg:flex-col lg:min-h-0 space-y-3 lg:space-y-0 ${
+            mobileDetailOpen && selectedShop ? 'flex flex-col' : 'hidden lg:flex'
+          }`}
+        >
           {!selectedShop ? (
             <div className="py-12 lg:my-auto text-center text-xs text-ink-muted space-y-2.5">
               <div className="fso-float mx-auto w-12 h-12 rounded-2xl bg-brand-soft text-brand border border-brand-border flex items-center justify-center shadow-xs">
@@ -678,6 +939,25 @@ function FbosCabinetInner() {
             </div>
           ) : (
             <>
+              {/* Mobile Drill-Down Sticky Back Bar */}
+              <div className="lg:hidden flex items-center justify-between gap-2 pb-2 mb-1 border-b border-line-subtle shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setMobileDetailOpen(false)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-surface-muted border border-line text-xs font-semibold text-ink hover:border-brand cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 text-brand" />
+                  All Shops ({filteredShops.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCabinetTab('upload')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-brand text-brand-fg text-xs font-semibold cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  + Upload Photo / PDF
+                </button>
+              </div>
               <div className="shrink-0 space-y-2.5 border-b border-line-subtle pb-3 mb-2.5 min-w-0">
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -709,8 +989,10 @@ function FbosCabinetInner() {
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                   <AssigneeSelect
                     compact
-                    currentAssignee={selectedShop.taggedToFsoName || selectedShop.assignedFsoName}
-                    originalAssignee={selectedShop.assignedFsoName}
+                    currentAssignee={getEffectiveShopOfficer(selectedShop)}
+                    originalAssignee={
+                      isBlankOfficerName(selectedShop.assignedFsoName) ? '' : selectedShop.assignedFsoName
+                    }
                     myOfficerName={myOfficerName}
                     knownOfficers={knownOfficers}
                     onAssign={(name) => tagShopToOfficer(selectedShop.id, name, 'Assigned in Shop Folder')}
@@ -737,6 +1019,14 @@ function FbosCabinetInner() {
                   >
                     <Trash2 className="w-3 h-3" />
                     {confirmDeleteShopId === selectedShop.id ? 'Confirm Delete' : 'Delete'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCabinetTab('upload')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-brand-soft text-brand-ink border border-brand-border hover:opacity-90 cursor-pointer"
+                  >
+                    <Upload className="w-3 h-3" />
+                    Upload File
                   </button>
                   <button
                     type="button"
@@ -848,41 +1138,76 @@ function FbosCabinetInner() {
 
               <div key={cabinetTab} className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pane-scroll pr-1 p-0.5 fso-tab-enter">
                 {cabinetTab === 'files' && (
-                  <div className="space-y-2">
+                  <div className="space-y-3">
                     {selectedFiles.length === 0 ? (
-                      <div className="text-xs text-ink-muted p-4 rounded-xl bg-surface-muted border border-line-subtle text-center">
-                        No files uploaded yet. Switch to <strong>+ Add Photo / PDF</strong> tab to attach PDFs, Excels, Word docs, or photos.
+                      <div className="text-xs text-ink-muted p-5 rounded-xl bg-surface-muted border border-line-subtle text-center space-y-2.5">
+                        <div>No files uploaded yet. Upload PDFs, Word docs, Excel sheets, or spot photos for this shop.</div>
+                        <button
+                          type="button"
+                          onClick={() => setCabinetTab('upload')}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          + Upload Photo / PDF Now
+                        </button>
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 fso-stagger">
-                        {selectedFiles.map((f) => {
-                          const catLabel =
-                            DOC_CATEGORY_OPTIONS.find((opt) => opt.id === f.docCategory)?.label.split('(')[0].trim() ||
-                            f.docCategory;
+                      <div className="space-y-3 fso-stagger">
+                        {DOC_GROUP_BUCKETS.map((bucket) => {
+                          const groupFiles = selectedFiles.filter(
+                            (f) =>
+                              bucket.categories.has(f.docCategory) ||
+                              (bucket.id === 'media' &&
+                                !DOC_GROUP_BUCKETS[0].categories.has(f.docCategory) &&
+                                !DOC_GROUP_BUCKETS[1].categories.has(f.docCategory))
+                          );
+                          if (groupFiles.length === 0) return null;
                           return (
-                            <button
-                              key={f.id}
-                              type="button"
-                              onClick={() => setPreviewFile(f)}
-                              className="fso-row-card text-left p-2.5 rounded-xl bg-surface-muted border border-line-subtle hover:border-brand flex items-start justify-between gap-2 cursor-pointer min-w-0"
-                            >
-                              <div className="flex items-start gap-2 min-w-0">
-                                <FileText className="w-4 h-4 text-brand shrink-0 mt-0.5" />
-                                <div className="min-w-0 space-y-0.5">
-                                  <div className="text-xs font-bold text-ink truncate">{f.fileName}</div>
-                                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
-                                    <span className="px-1.5 py-0.5 rounded bg-brand-soft text-brand-ink font-semibold border border-brand-border/50 truncate max-w-[165px]">
-                                      {catLabel}
-                                    </span>
-                                    <span>{formatBytes(f.sizeBytes)}</span>
-                                    {f.extractedMeta?.detectedDate && (
-                                      <span>· {formatDisplayDate(f.extractedMeta.detectedDate)}</span>
-                                    )}
-                                  </div>
-                                </div>
+                            <div key={bucket.id} className="space-y-1.5">
+                              <div className="text-[11px] font-bold text-ink-secondary px-1 flex items-center justify-between">
+                                <span>{bucket.title}</span>
+                                <span className="text-[10px] text-ink-muted font-normal">
+                                  {groupFiles.length} file{groupFiles.length === 1 ? '' : 's'}
+                                </span>
                               </div>
-                              <span className="text-[11px] font-semibold text-brand shrink-0">Open</span>
-                            </button>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                {groupFiles.map((f) => {
+                                  const catLabel =
+                                    DOC_CATEGORY_OPTIONS.find((opt) => opt.id === f.docCategory)?.label
+                                      .split('(')[0]
+                                      .trim() || f.docCategory;
+                                  return (
+                                    <button
+                                      key={f.id}
+                                      type="button"
+                                      onClick={() => setPreviewFile(f)}
+                                      className="fso-row-card text-left p-2.5 rounded-xl bg-surface-muted border border-line-subtle hover:border-brand flex items-center justify-between gap-2.5 cursor-pointer min-w-0"
+                                    >
+                                      <div className="flex items-center gap-2.5 min-w-0">
+                                        <FileCardIcon file={f} />
+                                        <div className="min-w-0 space-y-0.5">
+                                          <div className="text-xs font-bold text-ink truncate">
+                                            {f.fileName}
+                                          </div>
+                                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
+                                            <span className="px-1.5 py-0.5 rounded bg-brand-soft text-brand-ink font-semibold border border-brand-border/50 truncate max-w-[155px]">
+                                              {catLabel}
+                                            </span>
+                                            <span>{formatBytes(f.sizeBytes)}</span>
+                                            {f.extractedMeta?.detectedDate && (
+                                              <span>· {formatDisplayDate(f.extractedMeta.detectedDate)}</span>
+                                            )}
+                                          </div>
+                                        </div>
+                                      </div>
+                                      <span className="text-[11px] font-semibold text-brand shrink-0">
+                                        View
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
                           );
                         })}
                       </div>
@@ -1074,7 +1399,13 @@ function FbosCabinetInner() {
       )}
 
       {previewFile && (
-        <FilePreviewModal file={previewFile} shops={shops} onClose={() => setPreviewFile(null)} />
+        <FilePreviewModal
+          file={previewFile}
+          shops={shops}
+          files={selectedFiles}
+          onSelectFile={(nextFile) => setPreviewFile(nextFile)}
+          onClose={() => setPreviewFile(null)}
+        />
       )}
       {visitModalOpen && selectedShop && (
         <QuickVisitModal
@@ -1095,9 +1426,11 @@ function FbosCabinetInner() {
           onClose={() => setPendingRegisterImport(null)}
           onImported={(summary) => {
             setPendingRegisterImport(null);
-            setViewMode('register');
+            setOfficerFilterOverride(summary.selectedOfficer ? 'my' : 'all');
             setImportStatus(
-              `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops, ${summary.createdInspections + summary.updatedInspections} register records synced as "${summary.selectedOfficer}").`
+              summary.selectedOfficer
+                ? `Imported ${summary.totalRows} rows (${summary.createdShops} new shops, ${summary.createdInspections + summary.updatedInspections} records). Automatically showing "${summary.selectedOfficer}".`
+                : `Imported ${summary.totalRows} rows (${summary.createdShops} new shops). Blank-FSO firms are flagged at the top to assign later.`
             );
           }}
         />

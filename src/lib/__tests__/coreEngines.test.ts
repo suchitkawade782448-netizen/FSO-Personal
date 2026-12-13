@@ -39,7 +39,10 @@ import {
   collectCustomRegisterColumns,
   computeCombinedStage,
   CUSTOM_REGISTER_COL_PREFIX,
+  getEffectiveShopOfficer,
+  isBlankOfficerName,
   isRecordForOfficer,
+  isShopForOfficer,
 } from '@/lib/registerSync';
 import {
   convertRomanTextToMarathi,
@@ -784,5 +787,84 @@ describe('registerParser & officer tagging workflow', () => {
     expect(parsedCustom[0].rows[0]).toEqual([...OFFICIAL_REGISTER_HEADERS, 'Fine Rs', 'Sample Ref']);
     expect(parsedCustom[0].rows[1][18]).toBe('5000');
     expect(parsedCustom[0].rows[1][19]).toBe('PNQ-88');
+  });
+
+  it('flags blank FSO Name rows in Excel validation and filters Shop Folders by selected officer', () => {
+    const parsed = parseImprovementRegisterWorksheets([
+      {
+        name: 'Sheet2',
+        rows: [
+          ['Sr. No', 'FSO Name', 'Inspection Date', 'Firm Name and Address', 'Licence No.', 'Closed on Foscos'],
+          ['1', '', '04.04.2026', 'Missing Officer Mart\nWard-F/N', '11521003000101', ''],
+          ['2', 'P.P.Patil', '05.04.2026', 'Patil Dairy\nWard-F/N', '11521003000102', ''],
+        ],
+      },
+    ]);
+
+    expect(parsed).not.toBeNull();
+    expect(parsed!.blankFsoRowCount).toBe(1);
+    expect(parsed!.blankFsoSampleFirms).toEqual(['Missing Officer Mart']);
+    expect(parsed!.detectedFsoNames).toEqual(['P.P.Patil']);
+    expect(parsed!.rows[0].isFsoBlank).toBe(true);
+    expect(parsed!.rows[0].fsoName).toBe('');
+    expect(parsed!.rows[0].dataQualityNotes).toContain('Blank FSO Name — assign later');
+
+    expect(isBlankOfficerName('')).toBe(true);
+    expect(isBlankOfficerName('Unassigned FSO')).toBe(true);
+    expect(isBlankOfficerName('P.P.Patil')).toBe(false);
+
+    const sampleShopList: FboShop[] = [
+      {
+        id: 's1',
+        shopName: 'Blank Officer Shop',
+        ownerName: '',
+        fssaiNo: '11521003000101',
+        phone: '',
+        address: 'Matunga',
+        wardArea: 'Ward-F/N',
+        category: 'General',
+        noticeStatus: 'notice_sent',
+        assignedFsoName: 'Unassigned FSO',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 's2',
+        shopName: 'Patil Dairy',
+        ownerName: '',
+        fssaiNo: '11521003000102',
+        phone: '',
+        address: 'Dadar',
+        wardArea: 'Ward-F/N',
+        category: 'General',
+        noticeStatus: 'notice_sent',
+        assignedFsoName: 'P.P.Patil',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 's3',
+        shopName: 'Tagged Dairy',
+        ownerName: '',
+        fssaiNo: '11521003000103',
+        phone: '',
+        address: 'Sion',
+        wardArea: 'Ward-F/N',
+        category: 'General',
+        noticeStatus: 'notice_sent',
+        assignedFsoName: 'H.A.Yeole',
+        taggedToFsoName: 'P.P.Patil',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(getEffectiveShopOfficer(sampleShopList[0])).toBe('');
+    expect(getEffectiveShopOfficer(sampleShopList[1])).toBe('P.P.Patil');
+    expect(getEffectiveShopOfficer(sampleShopList[2])).toBe('P.P.Patil');
+    expect(sampleShopList.filter((s) => isShopForOfficer(s, 'P.P.Patil')).map((s) => s.id)).toEqual([
+      's2',
+      's3',
+    ]);
   });
 });

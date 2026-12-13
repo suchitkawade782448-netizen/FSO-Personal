@@ -9,7 +9,11 @@ export interface OcrScanResult {
   matchedShopId: string | null;
 }
 
-async function renderPdfPagesToCanvases(blob: Blob, maxPages = 8): Promise<HTMLCanvasElement[]> {
+async function renderPdfPagesToCanvases(
+  blob: Blob,
+  maxPages = 8,
+  scale = 2.2
+): Promise<{ canvases: HTMLCanvasElement[]; totalPages: number }> {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
 
@@ -20,7 +24,7 @@ async function renderPdfPagesToCanvases(blob: Blob, maxPages = 8): Promise<HTMLC
 
   for (let p = 1; p <= count; p++) {
     const page = await pdf.getPage(p);
-    const viewport = page.getViewport({ scale: 2.2 });
+    const viewport = page.getViewport({ scale });
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(viewport.width));
     canvas.height = Math.max(1, Math.round(viewport.height));
@@ -29,7 +33,26 @@ async function renderPdfPagesToCanvases(blob: Blob, maxPages = 8): Promise<HTMLC
     await page.render({ canvasContext: ctx, viewport, canvas }).promise;
     canvases.push(canvas);
   }
-  return canvases;
+  return { canvases, totalPages: pdf.numPages };
+}
+
+/**
+ * Renders PDF pages to PNG data URLs for universal offline mobile (Android/iOS) and desktop previewing
+ * without relying on <iframe src="blob:..."> which mobile browsers commonly block or crop.
+ */
+export async function renderPdfPreviewPages(
+  blob: Blob,
+  options?: { maxPages?: number; scale?: number }
+): Promise<{ pageUrls: string[]; totalPages: number; truncated: boolean }> {
+  const maxPages = options?.maxPages ?? 12;
+  const scale = options?.scale ?? 1.65;
+  const { canvases, totalPages } = await renderPdfPagesToCanvases(blob, maxPages, scale);
+  const pageUrls = canvases.map((c) => c.toDataURL('image/png'));
+  return {
+    pageUrls,
+    totalPages,
+    truncated: totalPages > maxPages,
+  };
 }
 
 /**
@@ -60,7 +83,7 @@ export async function runScanOcrOnFile(
   try {
     const isPdf = mimeType === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf');
     if (isPdf) {
-      const canvases = await renderPdfPagesToCanvases(blob, 8);
+      const { canvases } = await renderPdfPagesToCanvases(blob, 8, 2.2);
       for (const c of canvases) {
         const res = await worker.recognize(c);
         if (res?.data?.text?.trim()) collected.push(res.data.text.trim());

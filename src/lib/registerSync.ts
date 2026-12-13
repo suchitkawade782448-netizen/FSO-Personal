@@ -16,17 +16,41 @@ export function normalizeOfficerKey(name?: string): string {
   return (name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
+export function isBlankOfficerName(name?: string): boolean {
+  const t = (name || '').trim();
+  return !t || /^unassigned(\s+fso)?$/i.test(t);
+}
+
+function cleanOfficerOrEmpty(val?: string): string {
+  return isBlankOfficerName(val) ? '' : val!.trim();
+}
+
 export function getEffectiveOfficer(
   ins: Pick<InspectionRecord, 'assignedFsoName' | 'taggedToFsoName'>,
   shop?: Pick<FboShop, 'assignedFsoName' | 'taggedToFsoName'>
 ): string {
   return (
-    ins.taggedToFsoName?.trim() ||
-    ins.assignedFsoName?.trim() ||
-    shop?.taggedToFsoName?.trim() ||
-    shop?.assignedFsoName?.trim() ||
+    cleanOfficerOrEmpty(ins.taggedToFsoName) ||
+    cleanOfficerOrEmpty(ins.assignedFsoName) ||
+    cleanOfficerOrEmpty(shop?.taggedToFsoName) ||
+    cleanOfficerOrEmpty(shop?.assignedFsoName) ||
     ''
   );
+}
+
+export function getEffectiveShopOfficer(
+  shop?: Pick<FboShop, 'assignedFsoName' | 'taggedToFsoName'>
+): string {
+  if (!shop) return '';
+  return cleanOfficerOrEmpty(shop.taggedToFsoName) || cleanOfficerOrEmpty(shop.assignedFsoName) || '';
+}
+
+export function isShopForOfficer(shop: FboShop, myOfficerName?: string): boolean {
+  const myKey = normalizeOfficerKey(myOfficerName);
+  if (!myKey) return true;
+  const eff = normalizeOfficerKey(getEffectiveShopOfficer(shop));
+  if (!eff) return false;
+  return eff === myKey;
 }
 
 /**
@@ -98,11 +122,12 @@ function stageToShopNoticeStatus(stage: RegisterStage): ShopNoticeStatus {
 
 export async function importImprovementRegisterToDb(
   parsed: ParsedImprovementRegisterResult,
-  selectedOfficerName: string
+  selectedOfficerName = '',
+  options?: { fillBlankFsoWithSelected?: boolean }
 ): Promise<RegisterImportSummary> {
   const now = Date.now();
   const today = todayISO();
-  const cleanOfficer = selectedOfficerName.trim();
+  const cleanOfficer = cleanOfficerOrEmpty(selectedOfficerName);
 
   const existingProfile = await db.profile.get('default');
   const noticeDays = existingProfile?.defaultNoticeDays || 14;
@@ -114,12 +139,28 @@ export async function importImprovementRegisterToDb(
   let updatedInspections = 0;
 
   await db.transaction('rw', [db.shops, db.inspections, db.profile], async () => {
-    if (cleanOfficer && existingProfile) {
-      await db.profile.update('default', {
-        registerFsoName: cleanOfficer,
-        name: existingProfile.name || cleanOfficer,
-        updatedAt: now,
-      });
+    if (cleanOfficer) {
+      if (existingProfile) {
+        await db.profile.update('default', {
+          registerFsoName: cleanOfficer,
+          name: existingProfile.name || cleanOfficer,
+          updatedAt: now,
+        });
+      } else {
+        await db.profile.put({
+          id: 'default',
+          name: cleanOfficer,
+          registerFsoName: cleanOfficer,
+          designation: 'Food Safety Officer',
+          fsoCode: '',
+          talukaWard: '',
+          district: '',
+          officeAddress: 'Office of Assistant Commissioner (Food), FDA Maharashtra',
+          defaultNoticeDays: 14,
+          defaultReinspectDays: 5,
+          updatedAt: now,
+        });
+      }
     }
 
     const liveShops = await db.shops.toArray();
@@ -148,6 +189,9 @@ export async function importImprovementRegisterToDb(
 
       const visitDate = row.inspectionDateIso || today;
       const stageStatus = stageToShopNoticeStatus(row.stage);
+      const rowFsoClean = cleanOfficerOrEmpty(row.fsoName);
+      const resolvedRowFso =
+        rowFsoClean || (options?.fillBlankFsoWithSelected && cleanOfficer ? cleanOfficer : '');
 
       if (!shop) {
         const newShop: FboShop = {
@@ -161,7 +205,7 @@ export async function importImprovementRegisterToDb(
           category: 'General',
           noticeStatus: stageStatus,
           lastInspectedDate: visitDate,
-          assignedFsoName: row.fsoName,
+          assignedFsoName: resolvedRowFso || undefined,
           createdAt: now,
           updatedAt: now,
         };
@@ -171,12 +215,13 @@ export async function importImprovementRegisterToDb(
         shopsToPut.set(shop.id, shop);
         createdShops++;
       } else {
+        const existingShopFso = cleanOfficerOrEmpty(shop.assignedFsoName);
         const mergedShop: FboShop = {
           ...shop,
           ownerName: shop.ownerName || row.ownerName,
           address: shop.address || row.address,
           wardArea: shop.wardArea || row.wardArea,
-          assignedFsoName: shop.assignedFsoName || row.fsoName,
+          assignedFsoName: existingShopFso || resolvedRowFso || undefined,
           lastInspectedDate:
             !shop.lastInspectedDate || visitDate >= shop.lastInspectedDate
               ? visitDate
@@ -236,11 +281,12 @@ export async function importImprovementRegisterToDb(
       if (existingIns) {
         const nextSource =
           existingIns.source && existingIns.source !== 'excel_register' ? 'combined' : 'excel_register';
+        const existingInsFso = cleanOfficerOrEmpty(existingIns.assignedFsoName);
         const mergedIns: InspectionRecord = {
           ...existingIns,
           source: nextSource,
           registerSrNo: row.srNo || existingIns.registerSrNo,
-          assignedFsoName: row.fsoName || existingIns.assignedFsoName,
+          assignedFsoName: resolvedRowFso || existingInsFso || undefined,
           // Preserve manual tag override if officer already claimed this case
           taggedToFsoName: existingIns.taggedToFsoName,
           taggedAt: existingIns.taggedAt,
@@ -287,7 +333,7 @@ export async function importImprovementRegisterToDb(
           outcome: 'notice_sec32',
           source: 'excel_register',
           registerSrNo: row.srNo,
-          assignedFsoName: row.fsoName,
+          assignedFsoName: resolvedRowFso || undefined,
           noticeOfflineDate: row.noticeOfflineDateIso,
           noticeOnlineDate: row.noticeOnlineDateIso,
           noticeDueDate,
@@ -352,10 +398,12 @@ export async function tagInspectionsToOfficer(
     for (const ins of records) {
       if (!ins) continue;
       shopIds.add(ins.shopId);
+      const insBlank = isBlankOfficerName(ins.assignedFsoName);
       await db.inspections.update(ins.id, {
-        taggedToFsoName: cleanName,
+        assignedFsoName: insBlank ? cleanName : ins.assignedFsoName,
+        taggedToFsoName: insBlank ? undefined : cleanName,
         taggedAt: now,
-        tagNote: note?.trim() || ins.tagNote || 'Complaint / Follow-up claimed',
+        tagNote: insBlank ? undefined : note?.trim() || ins.tagNote || 'Complaint / Follow-up claimed',
         updatedAt: now,
       });
     }
@@ -370,9 +418,11 @@ export async function tagInspectionsToOfficer(
           latestIns.noticeOfflineDate ||
           latestIns.visitDate
         : shop?.lastInspectedDate;
+      const shopBlank = !shop?.assignedFsoName || isBlankOfficerName(shop.assignedFsoName);
       await db.shops.update(sid, {
-        taggedToFsoName: cleanName,
-        tagNote: note?.trim() || 'Tagged to active officer',
+        assignedFsoName: shopBlank ? cleanName : shop?.assignedFsoName,
+        taggedToFsoName: shopBlank ? undefined : cleanName,
+        tagNote: shopBlank ? undefined : note?.trim() || 'Tagged to active officer',
         lastInspectedDate:
           !shop?.lastInspectedDate || (latestDate && latestDate >= shop.lastInspectedDate)
             ? latestDate
@@ -416,7 +466,7 @@ export async function tagShopToOfficer(
   note?: string
 ): Promise<void> {
   const cleanName = targetOfficerName.trim();
-  if (!cleanName) return;
+  if (!cleanName || isBlankOfficerName(cleanName)) return;
   const now = Date.now();
   await db.transaction('rw', [db.shops, db.inspections], async () => {
     const shop = await db.shops.get(shopId);
@@ -430,9 +480,12 @@ export async function tagShopToOfficer(
         latestIns.visitDate
       : shop?.lastInspectedDate;
 
+    const shopHadBlankOfficer = !shop?.assignedFsoName || isBlankOfficerName(shop.assignedFsoName);
+
     await db.shops.update(shopId, {
-      taggedToFsoName: cleanName,
-      tagNote: note?.trim() || 'Tagged to active officer',
+      assignedFsoName: shopHadBlankOfficer ? cleanName : shop?.assignedFsoName,
+      taggedToFsoName: shopHadBlankOfficer ? undefined : cleanName,
+      tagNote: shopHadBlankOfficer ? undefined : note?.trim() || 'Tagged to active officer',
       lastInspectedDate:
         !shop?.lastInspectedDate || (latestDate && latestDate >= shop.lastInspectedDate)
           ? latestDate
@@ -440,15 +493,16 @@ export async function tagShopToOfficer(
       noticeStatus: latestIns ? stageToShopNoticeStatus(computeCombinedStage(latestIns)) : shop?.noticeStatus,
       updatedAt: now,
     });
-    await db.inspections
-      .where('shopId')
-      .equals(shopId)
-      .modify({
-        taggedToFsoName: cleanName,
+    for (const ins of shopIns) {
+      const insBlank = isBlankOfficerName(ins.assignedFsoName);
+      await db.inspections.update(ins.id, {
+        assignedFsoName: insBlank ? cleanName : ins.assignedFsoName,
+        taggedToFsoName: insBlank ? undefined : cleanName,
         taggedAt: now,
-        tagNote: note?.trim() || 'Tagged via Shop Folder',
+        tagNote: insBlank ? undefined : note?.trim() || 'Tagged via Shop Folder',
         updatedAt: now,
       });
+    }
   });
 }
 
@@ -479,8 +533,8 @@ export function collectKnownOfficerNames(
 ): string[] {
   const map = new Map<string, string>();
   const add = (val?: string) => {
-    const t = (val || '').trim();
-    if (!t) return;
+    if (isBlankOfficerName(val)) return;
+    const t = val!.trim();
     const k = normalizeOfficerKey(t);
     if (!map.has(k)) map.set(k, t);
   };

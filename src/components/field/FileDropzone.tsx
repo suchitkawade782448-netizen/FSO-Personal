@@ -602,7 +602,9 @@ export default function FileDropzone({
           onImported={(summary) => {
             setPendingRegisterImport(null);
             setStatusMessage(
-              `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops, ${summary.createdInspections + summary.updatedInspections} register records synced as "${summary.selectedOfficer}"). Open Shop Folders → Zone Register to view or tag complaints!`
+              summary.selectedOfficer
+                ? `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops, ${summary.createdInspections + summary.updatedInspections} register records synced as "${summary.selectedOfficer}"). Shop Folders now filters automatically to "${summary.selectedOfficer}"!`
+                : `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops). Blank-FSO firms are flagged at the top of Shop Folders to assign anytime.`
             );
             onSaved?.(summary.totalRows);
           }}

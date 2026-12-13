@@ -25,6 +25,7 @@ import {
   collectKnownOfficerNames,
   computeCombinedStage,
   getEffectiveOfficer,
+  isBlankOfficerName,
   isRecordForOfficer,
   normalizeOfficerKey,
   saveActiveRegisterOfficer,
@@ -87,7 +88,7 @@ export default function ImprovementRegisterPanel({
   files,
   onTriggerUploadRegister,
 }: ImprovementRegisterPanelProps) {
-  const [officerFilter, setOfficerFilter] = useState<'my' | 'tagged_to_me' | 'all' | string>('my');
+  const [officerFilter, setOfficerFilter] = useState<'my' | 'tagged_to_me' | 'unassigned' | 'all' | string>('my');
   const [stageFilter, setStageFilter] = useState<StageFilter>('all_pending');
   const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -135,8 +136,9 @@ export default function ImprovementRegisterPanel({
   const detectedOfficers = useMemo(() => {
     const counts = new Map<string, number>();
     for (const ins of inspections) {
-      const name = ins.assignedFsoName?.trim();
-      if (name) counts.set(name, (counts.get(name) || 0) + 1);
+      if (isBlankOfficerName(ins.assignedFsoName)) continue;
+      const name = ins.assignedFsoName!.trim();
+      counts.set(name, (counts.get(name) || 0) + 1);
     }
     return Array.from(counts.entries())
       .sort((a, b) => b[1] - a[1])
@@ -147,11 +149,12 @@ export default function ImprovementRegisterPanel({
     return inspections.map((ins) => {
       const shop = shopMap.get(ins.shopId);
       const stage = computeCombinedStage(ins);
-      const effOfficer = getEffectiveOfficer(ins, shop) || activeOfficer || 'Unassigned';
-      const origOfficer = ins.assignedFsoName?.trim() || effOfficer;
+      const effOfficer = getEffectiveOfficer(ins, shop);
+      const origOfficer = isBlankOfficerName(ins.assignedFsoName) ? '' : ins.assignedFsoName!.trim();
+      const isFsoBlank = !effOfficer;
       const isTaggedFromOther =
-        Boolean(ins.taggedToFsoName) &&
-        Boolean(ins.assignedFsoName) &&
+        !isBlankOfficerName(ins.taggedToFsoName) &&
+        !isBlankOfficerName(ins.assignedFsoName) &&
         normalizeOfficerKey(ins.taggedToFsoName) !== normalizeOfficerKey(ins.assignedFsoName);
       const belongsToMe = activeOfficer ? isRecordForOfficer(ins, activeOfficer, shop) : true;
       return {
@@ -160,6 +163,7 @@ export default function ImprovementRegisterPanel({
         stage,
         effOfficer,
         origOfficer,
+        isFsoBlank,
         isTaggedFromOther,
         belongsToMe,
         filesCount: shop ? filesByShop.get(shop.id) || 0 : 0,
@@ -167,8 +171,13 @@ export default function ImprovementRegisterPanel({
     });
   }, [inspections, shopMap, filesByShop, activeOfficer]);
 
+  const blankFsoRows = useMemo(() => enriched.filter((x) => x.isFsoBlank), [enriched]);
+
   const myScopeRows = useMemo(() => {
     if (officerFilter === 'all') return enriched;
+    if (officerFilter === 'unassigned') {
+      return enriched.filter((x) => x.isFsoBlank);
+    }
     if (officerFilter === 'tagged_to_me') {
       return enriched.filter(
         (x) =>
@@ -235,7 +244,10 @@ export default function ImprovementRegisterPanel({
           .toLowerCase();
         return hay.includes(q);
       })
-      .sort((a, b) => b.ins.visitDate.localeCompare(a.ins.visitDate));
+      .sort((a, b) => {
+        if (a.isFsoBlank !== b.isFsoBlank) return a.isFsoBlank ? -1 : 1;
+        return b.ins.visitDate.localeCompare(a.ins.visitDate);
+      });
   }, [myScopeRows, stageFilter, search]);
 
   async function handleSaveActiveOfficer(name: string) {
@@ -470,6 +482,9 @@ export default function ImprovementRegisterPanel({
             className="px-2.5 py-1.5 rounded-xl border border-line bg-surface-muted text-ink text-xs font-medium focus:outline-none focus:border-brand cursor-pointer"
           >
             <option value="my">FSO: My &amp; Tagged ({myScopeCount})</option>
+            {blankFsoRows.length > 0 && (
+              <option value="unassigned">⚠ Needs FSO Name ({blankFsoRows.length})</option>
+            )}
             <option value="tagged_to_me">Claimed from Others ({claimedCount})</option>
             <option value="all">All Zone ({enriched.length})</option>
             {detectedOfficers.map((o) => (
@@ -490,6 +505,32 @@ export default function ImprovementRegisterPanel({
             />
           </div>
         </div>
+
+        {blankFsoRows.length > 0 && (
+          <div className="p-2 rounded-xl bg-warning-bg border border-warning-border text-warning-ink text-[11px] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-1.5 min-w-0 flex-1">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span className="min-w-0">
+                <strong>{blankFsoRows.length} row(s) have Blank FSO Name:</strong>{' '}
+                {blankFsoRows
+                  .slice(0, 3)
+                  .map((r) => r.shop?.shopName || 'Unknown Firm')
+                  .join(', ')}
+                {blankFsoRows.length > 3 ? ` (+${blankFsoRows.length - 3} more)` : ''}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setStageFilter('all');
+                setOfficerFilter(officerFilter === 'unassigned' ? 'my' : 'unassigned');
+              }}
+              className="px-2.5 py-1 rounded-lg bg-surface text-ink border border-warning-border font-semibold cursor-pointer shrink-0"
+            >
+              {officerFilter === 'unassigned' ? 'Show My Cases' : `Show Flagged (${blankFsoRows.length})`}
+            </button>
+          </div>
+        )}
 
         {selectedIds.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-brand-soft border border-brand-border text-xs">
@@ -558,7 +599,7 @@ export default function ImprovementRegisterPanel({
             <p>Upload your Zone Improvement Register Excel, log a visit manually, or switch filter to &ldquo;All Zone&rdquo;.</p>
           </div>
         ) : (
-          visibleRows.slice(0, 150).map(({ ins, shop, stage, effOfficer, origOfficer, isTaggedFromOther, filesCount }) => {
+          visibleRows.slice(0, 150).map(({ ins, shop, stage, effOfficer, origOfficer, isFsoBlank, isTaggedFromOther, filesCount }) => {
             const badge = STAGE_BADGES[stage];
             const srcBadge = getSourceBadge(ins.source);
             const checked = selectedIds.includes(ins.id);
@@ -600,11 +641,20 @@ export default function ImprovementRegisterPanel({
                         {shop?.wardArea && <span>{shop.wardArea}</span>}
                         <span>Inspected: <strong className="text-ink-secondary">{formatDisplayDate(ins.visitDate)}</strong></span>
                         <span>
-                          FSO: <strong className="text-ink-secondary">{origOfficer}</strong>
-                          {isTaggedFromOther && (
-                            <span className="ml-1 text-brand-ink font-semibold">
-                              → Tagged to {ins.taggedToFsoName}
+                          {isFsoBlank ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-warning-bg text-warning-ink border border-warning-border text-[10px] font-bold">
+                              <AlertTriangle className="w-2.5 h-2.5" />
+                              Blank FSO Name
                             </span>
+                          ) : (
+                            <>
+                              FSO: <strong className="text-ink-secondary">{origOfficer}</strong>
+                              {isTaggedFromOther && (
+                                <span className="ml-1 text-brand-ink font-semibold">
+                                  → Tagged to {ins.taggedToFsoName}
+                                </span>
+                              )}
+                            </>
                           )}
                         </span>
                         {filesCount > 0 && (
@@ -619,7 +669,7 @@ export default function ImprovementRegisterPanel({
                     <AssigneeSelect
                       compact
                       currentAssignee={effOfficer}
-                      originalAssignee={ins.assignedFsoName}
+                      originalAssignee={origOfficer}
                       myOfficerName={activeOfficer}
                       knownOfficers={knownOfficers}
                       onAssign={(targetName) =>

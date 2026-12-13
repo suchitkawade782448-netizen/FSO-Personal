@@ -1129,7 +1129,9 @@ function ReportsAndBackupInner() {
             setPendingRegisterImport(null);
             setTabOverride('register');
             setStatusMsg(
-              `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops, ${summary.createdInspections + summary.updatedInspections} records tagged under "${summary.selectedOfficer}").`
+              summary.selectedOfficer
+                ? `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops, ${summary.createdInspections + summary.updatedInspections} records synced under "${summary.selectedOfficer}").`
+                : `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops). Blank-FSO rows are flagged at the top to assign anytime.`
             );
           }}
         />
