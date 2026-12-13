@@ -421,6 +421,50 @@ export async function tagShopToOfficer(
   });
 }
 
+export async function untagShopFromOfficer(shopId: string): Promise<void> {
+  const now = Date.now();
+  await db.transaction('rw', [db.shops, db.inspections], async () => {
+    await db.shops.update(shopId, {
+      taggedToFsoName: undefined,
+      tagNote: undefined,
+      updatedAt: now,
+    });
+    await db.inspections
+      .where('shopId')
+      .equals(shopId)
+      .modify({
+        taggedToFsoName: undefined,
+        taggedAt: undefined,
+        tagNote: undefined,
+        updatedAt: now,
+      });
+  });
+}
+
+export function collectKnownOfficerNames(
+  shops: Pick<FboShop, 'assignedFsoName' | 'taggedToFsoName'>[],
+  inspections: Pick<InspectionRecord, 'assignedFsoName' | 'taggedToFsoName'>[],
+  myOfficerName?: string
+): string[] {
+  const map = new Map<string, string>();
+  const add = (val?: string) => {
+    const t = (val || '').trim();
+    if (!t) return;
+    const k = normalizeOfficerKey(t);
+    if (!map.has(k)) map.set(k, t);
+  };
+  add(myOfficerName);
+  for (const s of shops) {
+    add(s.assignedFsoName);
+    add(s.taggedToFsoName);
+  }
+  for (const ins of inspections) {
+    add(ins.assignedFsoName);
+    add(ins.taggedToFsoName);
+  }
+  return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+}
+
 export async function saveActiveRegisterOfficer(officerName: string): Promise<void> {
   const clean = officerName.trim();
   if (!clean) return;

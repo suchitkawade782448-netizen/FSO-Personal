@@ -17,6 +17,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import AssigneeSelect from '@/components/field/AssigneeSelect';
 import FileDropzone from '@/components/field/FileDropzone';
 import FilePreviewModal from '@/components/field/FilePreviewModal';
 import ImprovementRegisterPanel from '@/components/field/ImprovementRegisterPanel';
@@ -33,7 +34,7 @@ import {
 import { parseShopsFromSpreadsheet } from '@/lib/fileExtractor';
 import { normalizeSearchText } from '@/lib/marathiTools';
 import { parseImprovementRegisterFile, type ParsedImprovementRegisterResult } from '@/lib/registerParser';
-import { normalizeOfficerKey, tagShopToOfficer } from '@/lib/registerSync';
+import { collectKnownOfficerNames, tagShopToOfficer, untagShopFromOfficer } from '@/lib/registerSync';
 import type { FboShop, InspectionRecord, ShopNoticeStatus, StoredFile } from '@/lib/types';
 
 type FilterTab = FbosFilterTab;
@@ -92,6 +93,12 @@ function FbosCabinetInner() {
     }));
 
   const filterTab: FilterTab = filterTabOverride ?? initialFilter;
+  const myOfficerName = (profile?.registerFsoName || profile?.name || '').trim();
+  const knownOfficers = useMemo(
+    () => collectKnownOfficerNames(shops, inspections, myOfficerName),
+    [shops, inspections, myOfficerName]
+  );
+
   const [confirmDeleteShopId, setConfirmDeleteShopId] = useState<string | null>(null);
   const [visitModalOpen, setVisitModalOpen] = useState(false);
   const [editingVisit, setEditingVisit] = useState<InspectionRecord | null>(null);
@@ -611,9 +618,14 @@ function FbosCabinetInner() {
                     {shop.fssaiNo ? `FSSAI: ${shop.fssaiNo} · ` : ''}
                     {shop.wardArea || shop.address || 'No area'}
                   </div>
-                  <div className="text-[11px] text-ink-secondary flex items-center gap-3">
+                  <div className="text-[11px] text-ink-secondary flex flex-wrap items-center gap-x-3 gap-y-0.5">
                     <span>{fCount} file(s)</span>
                     <span>· {iCount} visit(s)</span>
+                    {(shop.taggedToFsoName || shop.assignedFsoName) && (
+                      <span className="text-brand-ink font-semibold">
+                        · {shop.taggedToFsoName || shop.assignedFsoName}
+                      </span>
+                    )}
                     {shop.lastInspectedDate && <span>· Last: {formatDisplayDate(shop.lastInspectedDate)}</span>}
                   </div>
                 </button>
@@ -652,25 +664,14 @@ function FbosCabinetInner() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  {(profile?.registerFsoName || profile?.name) &&
-                    normalizeOfficerKey(
-                      selectedShop.taggedToFsoName || selectedShop.assignedFsoName
-                    ) !==
-                      normalizeOfficerKey(profile?.registerFsoName || profile?.name) && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          tagShopToOfficer(
-                            selectedShop.id,
-                            (profile?.registerFsoName || profile?.name || '').trim(),
-                            'Tagged from Shop Folder'
-                          )
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-brand-soft text-brand-ink border border-brand-border hover:bg-brand/15 cursor-pointer"
-                      >
-                        Tag to My Name
-                      </button>
-                    )}
+                  <AssigneeSelect
+                    currentAssignee={selectedShop.taggedToFsoName || selectedShop.assignedFsoName}
+                    originalAssignee={selectedShop.assignedFsoName}
+                    myOfficerName={myOfficerName}
+                    knownOfficers={knownOfficers}
+                    onAssign={(name) => tagShopToOfficer(selectedShop.id, name, 'Assigned in Shop Folder')}
+                    onRevert={() => untagShopFromOfficer(selectedShop.id)}
+                  />
                   <button
                     type="button"
                     onClick={() => openEditShopModal(selectedShop)}

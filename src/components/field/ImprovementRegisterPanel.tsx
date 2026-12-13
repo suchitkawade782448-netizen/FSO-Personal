@@ -12,12 +12,13 @@ import {
   Tag,
   Upload,
   UserCheck,
-  Undo2,
 } from 'lucide-react';
+import AssigneeSelect from '@/components/field/AssigneeSelect';
 import { formatDisplayDate, todayISO } from '@/lib/db';
 import { exportCombinedRegisterWorkbook } from '@/lib/excelEngine';
 import type { RegisterStage } from '@/lib/registerParser';
 import {
+  collectKnownOfficerNames,
   computeCombinedStage,
   getEffectiveOfficer,
   isRecordForOfficer,
@@ -90,9 +91,15 @@ export default function ImprovementRegisterPanel({
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [customOfficerDraft, setCustomOfficerDraft] = useState('');
   const [editingMyOfficer, setEditingMyOfficer] = useState(false);
+  const [bulkCustomTarget, setBulkCustomTarget] = useState('');
 
   const activeOfficer = (profile?.registerFsoName || profile?.name || '').trim();
   const activeKey = normalizeOfficerKey(activeOfficer);
+
+  const knownOfficers = useMemo(
+    () => collectKnownOfficerNames(shops, inspections, activeOfficer),
+    [shops, inspections, activeOfficer]
+  );
 
   const shopMap = useMemo(() => new Map(shops.map((s) => [s.id, s])), [shops]);
   const filesByShop = useMemo(() => {
@@ -458,15 +465,39 @@ export default function ImprovementRegisterPanel({
             <span className="font-semibold text-brand-ink">
               {selectedIds.length} row(s) selected
             </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleBulkTagSelected}
-                className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-brand text-brand-fg font-semibold cursor-pointer"
-              >
-                <Tag className="w-3.5 h-3.5" />
-                Tag Selected to {activeOfficer || 'My Name'}
-              </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {activeOfficer && (
+                <button
+                  type="button"
+                  onClick={handleBulkTagSelected}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-brand text-brand-fg font-semibold cursor-pointer"
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                  Assign Selected to Me ({activeOfficer})
+                </button>
+              )}
+              <input
+                type="text"
+                value={bulkCustomTarget}
+                onChange={(e) => setBulkCustomTarget(e.target.value)}
+                placeholder="Or type person name..."
+                className="px-2.5 py-1 rounded-lg border border-line bg-surface text-ink text-xs w-40"
+              />
+              {bulkCustomTarget.trim() && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const target = bulkCustomTarget.trim();
+                    await tagInspectionsToOfficer(selectedIds, target, 'Bulk assigned');
+                    setStatusBanner(`Assigned ${selectedIds.length} case(s) to ${target}.`);
+                    setSelectedIds([]);
+                    setBulkCustomTarget('');
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-action-dark text-action-dark-fg font-semibold cursor-pointer"
+                >
+                  Assign
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSelectedIds([])}
@@ -500,8 +531,6 @@ export default function ImprovementRegisterPanel({
             const badge = STAGE_BADGES[stage];
             const srcBadge = getSourceBadge(ins.source);
             const checked = selectedIds.includes(ins.id);
-            const isOtherOfficerRow =
-              Boolean(activeKey) && normalizeOfficerKey(effOfficer) !== activeKey;
 
             return (
               <div
@@ -554,29 +583,19 @@ export default function ImprovementRegisterPanel({
                     </div>
                   </div>
 
-                  {/* Quick Tag & Open Actions */}
+                  {/* Jira-Style Assignee + Assign to Me + Folder Actions */}
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    {isOtherOfficerRow && activeOfficer && (
-                      <button
-                        type="button"
-                        onClick={() => tagInspectionsToOfficer([ins.id], activeOfficer, 'Claimed from Zone Register')}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-brand text-brand-fg hover:bg-brand-hover cursor-pointer"
-                      >
-                        <Tag className="w-3 h-3" />
-                        Tag to My Name
-                      </button>
-                    )}
-                    {isTaggedFromOther && (
-                      <button
-                        type="button"
-                        onClick={() => untagInspections([ins.id])}
-                        title="Revert back to original FSO"
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold border border-line bg-surface-muted text-ink-secondary hover:text-ink cursor-pointer"
-                      >
-                        <Undo2 className="w-3 h-3" />
-                        Untag
-                      </button>
-                    )}
+                    <AssigneeSelect
+                      compact
+                      currentAssignee={effOfficer}
+                      originalAssignee={ins.assignedFsoName}
+                      myOfficerName={activeOfficer}
+                      knownOfficers={knownOfficers}
+                      onAssign={(targetName) =>
+                        tagInspectionsToOfficer([ins.id], targetName, 'Assigned in Improvement Register')
+                      }
+                      onRevert={() => untagInspections([ins.id])}
+                    />
                     {shop && (
                       <Link
                         href={`/fbos?shopId=${encodeURIComponent(shop.id)}`}

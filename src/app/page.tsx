@@ -21,6 +21,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { InspectionStatusDonut, MonthlyActivityBarChart } from '@/components/analytics/FsoCharts';
+import AssigneeSelect from '@/components/field/AssigneeSelect';
 import FileDropzone from '@/components/field/FileDropzone';
 import FilePreviewModal from '@/components/field/FilePreviewModal';
 import { VisitEntryForm } from '@/components/field/QuickVisitModal';
@@ -29,7 +30,13 @@ import { db, daysDiffFromToday, formatBytes, formatDisplayDate, todayISO } from 
 import { downloadReinspectionCalendarIcs } from '@/lib/caseExporter';
 import { clearSampleDemoData, loadSampleDemoData } from '@/lib/demoData';
 import { normalizeSearchText } from '@/lib/marathiTools';
-import { computeCombinedStage, isRecordForOfficer } from '@/lib/registerSync';
+import {
+  collectKnownOfficerNames,
+  computeCombinedStage,
+  isRecordForOfficer,
+  tagInspectionsToOfficer,
+  untagInspections,
+} from '@/lib/registerSync';
 import type { FboShop, InspectionRecord, StoredFile } from '@/lib/types';
 
 export default function HomePage() {
@@ -55,6 +62,12 @@ export default function HomePage() {
     for (const s of shops) map.set(s.id, s);
     return map;
   }, [shops]);
+
+  const myOfficerName = (profile?.registerFsoName || profile?.name || '').trim();
+  const knownOfficers = useMemo(
+    () => collectKnownOfficerNames(shops, inspections, myOfficerName),
+    [shops, inspections, myOfficerName]
+  );
 
   const hasDemoData = useMemo(() => shops.some((s) => s.tags?.includes('demo')), [shops]);
   const inboxFiles = useMemo(() => files.filter((f) => f.linkedEntityType === 'inbox' || !f.shopId), [files]);
@@ -708,6 +721,22 @@ export default function HomePage() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <AssigneeSelect
+                            compact
+                            currentAssignee={
+                              al.inspection.taggedToFsoName ||
+                              al.inspection.assignedFsoName ||
+                              al.shop.taggedToFsoName ||
+                              al.shop.assignedFsoName
+                            }
+                            originalAssignee={al.inspection.assignedFsoName || al.shop.assignedFsoName}
+                            myOfficerName={myOfficerName}
+                            knownOfficers={knownOfficers}
+                            onAssign={(name) =>
+                              tagInspectionsToOfficer([al.inspection.id], name, 'Assigned from Today Alerts')
+                            }
+                            onRevert={() => untagInspections([al.inspection.id])}
+                          />
                           <button
                             type="button"
                             onClick={() => downloadReinspectionCalendarIcs(al.shop, al.dueDate, al.label)}
