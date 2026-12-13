@@ -19,7 +19,9 @@ import {
 } from 'lucide-react';
 import FileDropzone from '@/components/field/FileDropzone';
 import FilePreviewModal from '@/components/field/FilePreviewModal';
+import ImprovementRegisterPanel from '@/components/field/ImprovementRegisterPanel';
 import QuickVisitModal from '@/components/field/QuickVisitModal';
+import RegisterImportModal from '@/components/field/RegisterImportModal';
 import { useWorkspaceDrafts, type FbosFilterTab } from '@/context/WorkspaceContext';
 import { db, formatBytes, formatDisplayDate, uid } from '@/lib/db';
 import { exportShopCaseZip } from '@/lib/caseExporter';
@@ -30,6 +32,8 @@ import {
 } from '@/lib/fileActions';
 import { parseShopsFromSpreadsheet } from '@/lib/fileExtractor';
 import { normalizeSearchText } from '@/lib/marathiTools';
+import { parseImprovementRegisterFile, type ParsedImprovementRegisterResult } from '@/lib/registerParser';
+import { normalizeOfficerKey, tagShopToOfficer } from '@/lib/registerSync';
 import type { FboShop, InspectionRecord, ShopNoticeStatus, StoredFile } from '@/lib/types';
 
 type FilterTab = FbosFilterTab;
@@ -56,6 +60,7 @@ function FbosCabinetInner() {
       : 'all';
 
   const { drafts, updateSection } = useWorkspaceDrafts();
+  const profile = useLiveQuery(() => db.profile.get('default'), []);
   const shops = useLiveQuery(() => db.shops.orderBy('shopName').toArray(), [], []);
   const files = useLiveQuery(() => db.files.orderBy('createdAt').reverse().toArray(), [], []);
   const inspections = useLiveQuery(() => db.inspections.orderBy('createdAt').reverse().toArray(), [], []);
@@ -94,6 +99,13 @@ function FbosCabinetInner() {
   const [previewFile, setPreviewFile] = useState<StoredFile | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [exportingZip, setExportingZip] = useState(false);
+  const [viewMode, setViewMode] = useState<'folders' | 'register'>(() =>
+    searchParams.get('view') === 'register' ? 'register' : 'folders'
+  );
+  const [pendingRegisterImport, setPendingRegisterImport] = useState<{
+    parsed: ParsedImprovementRegisterResult;
+    fileName: string;
+  } | null>(null);
 
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -339,8 +351,17 @@ function FbosCabinetInner() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    setImportStatus('Reading Excel/CSV shop list...');
+    setImportStatus('Reading Excel/CSV file (streaming memory-safe mode)...');
     try {
+      if (file.name.toLowerCase().endsWith('.xlsx')) {
+        const reg = await parseImprovementRegisterFile(file);
+        if (reg && reg.rows.length > 0) {
+          setImportStatus(null);
+          setPendingRegisterImport({ parsed: reg, fileName: file.name });
+          return;
+        }
+      }
+
       const parsed = await parseShopsFromSpreadsheet(file);
       if (parsed.length === 0) {
         setImportStatus('No rows found. Ensure row 1 has column headers like Shop Name, FSSAI License No.');
@@ -415,10 +436,42 @@ function FbosCabinetInner() {
     <div className="space-y-3 lg:h-full lg:flex lg:flex-col lg:gap-3 lg:space-y-0 lg:min-h-0">
       <section className="shrink-0 fso-card rounded-2xl p-3 sm:p-3.5 space-y-2.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h1 className="text-sm sm:text-base font-bold text-ink">Shop Folders — All PDFs, Notices, Answers &amp; Photos</h1>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-sm sm:text-base font-bold text-ink">
+                {viewMode === 'register'
+                  ? 'Zone Improvement Register & Combined Tracker'
+                  : 'Shop Folders — All PDFs, Notices, Answers & Photos'}
+              </h1>
+              <div className="inline-flex items-center p-0.5 rounded-xl bg-surface-muted border border-line-subtle text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('folders')}
+                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                    viewMode === 'folders'
+                      ? 'bg-brand text-brand-fg shadow-xs'
+                      : 'text-ink-secondary hover:text-ink'
+                  }`}
+                >
+                  Shop Folders ({shops.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('register')}
+                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                    viewMode === 'register'
+                      ? 'bg-brand text-brand-fg shadow-xs'
+                      : 'text-ink-secondary hover:text-ink'
+                  }`}
+                >
+                  Improvement Register ({inspections.length})
+                </button>
+              </div>
+            </div>
             <p className="text-[11px] sm:text-xs text-ink-muted">
-              1. Pick a status tab below &rarr; 2. Tap any Shop on the left &rarr; 3. Open its PDFs, photos &amp; visit history on the right.
+              {viewMode === 'register'
+                ? 'Pick your FSO name, claim/tag other FSO complaints to your name, track Completed vs Pending, and download your Combined Excel.'
+                : '1. Pick a status tab below → 2. Tap any Shop on the left → 3. Open its PDFs, photos & visit history on the right.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -438,7 +491,7 @@ function FbosCabinetInner() {
               className="fso-row-card inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-surface-muted text-ink border border-line hover:opacity-90 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
-              Import FoSCoS Excel/CSV
+              Import Register / FoSCoS Excel
             </button>
             <input ref={importInputRef} type="file" accept=".xlsx,.csv" onChange={handleBulkImport} className="hidden" />
             <button
@@ -461,6 +514,7 @@ function FbosCabinetInner() {
           </div>
         )}
 
+        {viewMode === 'folders' && (
         <div className="flex flex-col md:flex-row md:items-center gap-2">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2" />
@@ -508,8 +562,20 @@ function FbosCabinetInner() {
             ))}
           </div>
         </div>
+        )}
       </section>
 
+      {viewMode === 'register' ? (
+        <div className="lg:flex-1 lg:min-h-0 flex flex-col">
+          <ImprovementRegisterPanel
+            profile={profile}
+            shops={shops}
+            inspections={inspections}
+            files={files}
+            onTriggerUploadRegister={() => importInputRef.current?.click()}
+          />
+        </div>
+      ) : (
       <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
         <div className="lg:col-span-5 fso-card rounded-2xl p-2.5 space-y-2 max-h-[55vh] lg:max-h-none lg:h-full overflow-y-auto pane-scroll">
           {filteredShops.length === 0 ? (
@@ -586,6 +652,25 @@ function FbosCabinetInner() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {(profile?.registerFsoName || profile?.name) &&
+                    normalizeOfficerKey(
+                      selectedShop.taggedToFsoName || selectedShop.assignedFsoName
+                    ) !==
+                      normalizeOfficerKey(profile?.registerFsoName || profile?.name) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          tagShopToOfficer(
+                            selectedShop.id,
+                            (profile?.registerFsoName || profile?.name || '').trim(),
+                            'Tagged from Shop Folder'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-brand-soft text-brand-ink border border-brand-border hover:bg-brand/15 cursor-pointer"
+                      >
+                        Tag to My Name
+                      </button>
+                    )}
                   <button
                     type="button"
                     onClick={() => openEditShopModal(selectedShop)}
@@ -828,6 +913,7 @@ function FbosCabinetInner() {
           )}
         </div>
       </div>
+      )}
 
       {addModalOpen && (
         <div className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -926,6 +1012,21 @@ function FbosCabinetInner() {
           onClose={() => {
             setVisitModalOpen(false);
             setEditingVisit(null);
+          }}
+        />
+      )}
+      {pendingRegisterImport && (
+        <RegisterImportModal
+          parsed={pendingRegisterImport.parsed}
+          fileName={pendingRegisterImport.fileName}
+          initialOfficerName={profile?.registerFsoName || profile?.name}
+          onClose={() => setPendingRegisterImport(null)}
+          onImported={(summary) => {
+            setPendingRegisterImport(null);
+            setViewMode('register');
+            setImportStatus(
+              `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops, ${summary.createdInspections + summary.updatedInspections} register records synced as "${summary.selectedOfficer}").`
+            );
           }}
         />
       )}

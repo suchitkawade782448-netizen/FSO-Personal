@@ -1,10 +1,13 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { Camera, CheckCircle2, ChevronDown, ChevronUp, FileUp, Loader2, Pencil, Plus, ScanText, Sparkles, X } from 'lucide-react';
+import RegisterImportModal from '@/components/field/RegisterImportModal';
 import { db, formatBytes, todayISO, uid } from '@/lib/db';
 import { prepareDroppedFiles, saveStagedFileToVault, type StagedDropItem } from '@/lib/fileActions';
 import { isExtractedPdfTextGarbled } from '@/lib/fileExtractor';
+import { parseImprovementRegisterFile, type ParsedImprovementRegisterResult } from '@/lib/registerParser';
 import { runScanOcrOnFile } from '@/lib/scanOcr';
 import { DOC_CATEGORY_OPTIONS, type DocCategory, type FboShop } from '@/lib/types';
 
@@ -34,6 +37,11 @@ export default function FileDropzone({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [ocrRunningId, setOcrRunningId] = useState<string | null>(null);
   const [expandedEditIds, setExpandedEditIds] = useState<Record<string, boolean>>({});
+  const [pendingRegisterImport, setPendingRegisterImport] = useState<{
+    parsed: ParsedImprovementRegisterResult;
+    fileName: string;
+  } | null>(null);
+  const profile = useLiveQuery(() => db.profile.get('default'), []);
 
   function toggleStagedEdit(tempId: string) {
     setExpandedEditIds((prev) => ({ ...prev, [tempId]: !prev[tempId] }));
@@ -45,8 +53,25 @@ export default function FileDropzone({
     setStatusMessage(null);
     try {
       const arr = Array.from(fileList);
-      const items = await prepareDroppedFiles(arr, shops, presetShopId);
-      setStaged((prev) => [...prev, ...items]);
+      const nonRegisterFiles: File[] = [];
+      for (const f of arr) {
+        if (f.name.toLowerCase().endsWith('.xlsx')) {
+          try {
+            const parsedReg = await parseImprovementRegisterFile(f);
+            if (parsedReg && parsedReg.rows.length > 0) {
+              setPendingRegisterImport({ parsed: parsedReg, fileName: f.name });
+              continue;
+            }
+          } catch {
+            // Fall back to standard file staging if not a Zone Improvement Register
+          }
+        }
+        nonRegisterFiles.push(f);
+      }
+      if (nonRegisterFiles.length > 0) {
+        const items = await prepareDroppedFiles(nonRegisterFiles, shops, presetShopId);
+        setStaged((prev) => [...prev, ...items]);
+      }
     } finally {
       setProcessing(false);
     }
@@ -566,6 +591,22 @@ export default function FileDropzone({
             })}
           </div>
         </div>
+      )}
+
+      {pendingRegisterImport && (
+        <RegisterImportModal
+          parsed={pendingRegisterImport.parsed}
+          fileName={pendingRegisterImport.fileName}
+          initialOfficerName={profile?.registerFsoName || profile?.name}
+          onClose={() => setPendingRegisterImport(null)}
+          onImported={(summary) => {
+            setPendingRegisterImport(null);
+            setStatusMessage(
+              `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops, ${summary.createdInspections + summary.updatedInspections} register records synced as "${summary.selectedOfficer}"). Open Shop Folders → Zone Register to view or tag complaints!`
+            );
+            onSaved?.(summary.totalRows);
+          }}
+        />
       )}
     </div>
   );

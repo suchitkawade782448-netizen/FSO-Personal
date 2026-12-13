@@ -1,6 +1,8 @@
 import ExcelJS from 'exceljs';
 import { db, formatDisplayDate } from './db';
 import { shareOrDownloadFile } from './caseExporter';
+import type { RegisterStage } from './registerParser';
+import { computeCombinedStage, getEffectiveOfficer, isRecordForOfficer } from './registerSync';
 
 function styleHeaderRow(row: ExcelJS.Row) {
   row.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
@@ -299,4 +301,285 @@ export async function buildChargeHandoverWorkbookBlob(): Promise<{ blob: Blob; f
 export async function exportChargeHandoverWorkbook(): Promise<'shared' | 'downloaded'> {
   const { blob, fileName } = await buildChargeHandoverWorkbookBlob();
   return shareOrDownloadFile(blob, fileName, 'FSO Transfer Charge Handover');
+}
+
+const STAGE_LABEL_TEXT: Record<RegisterStage, string> = {
+  completed_closed: 'Completed & Closed on FoSCoS',
+  followup_done_pending_close: 'Follow-Up Done (Pending FoSCoS Close)',
+  reply_received_reinspection_due: 'Reply Received (Re-Inspection Due)',
+  notice_issued_waiting_reply: 'Notice Issued (Waiting FBO Reply)',
+  notice_pending: 'Inspection Done (Sec 32 Notice Pending)',
+};
+
+const STAGE_PRIORITY: Record<RegisterStage, number> = {
+  notice_pending: 1,
+  reply_received_reinspection_due: 2,
+  notice_issued_waiting_reply: 3,
+  followup_done_pending_close: 4,
+  completed_closed: 5,
+};
+
+function formatSourceLabel(source?: string): string {
+  switch (source) {
+    case 'excel_register':
+      return 'Excel Register';
+    case 'pdf_upload':
+      return 'PDF / Word Upload';
+    case 'combined':
+      return 'Excel + Manual/PDF';
+    default:
+      return 'Manual Entry';
+  }
+}
+
+export async function buildCombinedRegisterWorkbookBlob(
+  scope: 'my' | 'all' = 'my',
+  explicitOfficer?: string
+): Promise<{ blob: Blob; fileName: string; pendingCount: number; completedCount: number }> {
+  const [profile, shops, inspections, files] = await Promise.all([
+    db.profile.get('default'),
+    db.shops.toArray(),
+    db.inspections.toArray(),
+    db.files.toArray(),
+  ]);
+
+  const activeOfficer = explicitOfficer?.trim() || profile?.registerFsoName || profile?.name || '';
+  const shopMap = new Map(shops.map((s) => [s.id, s]));
+  const filesByShop = new Map<string, number>();
+  for (const f of files) {
+    if (f.shopId) filesByShop.set(f.shopId, (filesByShop.get(f.shopId) || 0) + 1);
+  }
+
+  const scopedInspections = inspections.filter((ins) => {
+    if (scope === 'all' || !activeOfficer) return true;
+    return isRecordForOfficer(ins, activeOfficer, shopMap.get(ins.shopId));
+  });
+
+  const enriched = scopedInspections.map((ins) => {
+    const shop = shopMap.get(ins.shopId);
+    const stage = computeCombinedStage(ins);
+    const effFso = getEffectiveOfficer(ins, shop) || activeOfficer || 'Unassigned';
+    return {
+      ins,
+      shop,
+      stage,
+      isCompleted: stage === 'completed_closed',
+      effFso,
+      filesCount: shop ? filesByShop.get(shop.id) || 0 : 0,
+    };
+  });
+
+  const pendingItems = enriched
+    .filter((x) => !x.isCompleted)
+    .sort((a, b) => STAGE_PRIORITY[a.stage] - STAGE_PRIORITY[b.stage] || a.ins.visitDate.localeCompare(b.ins.visitDate));
+  const completedItems = enriched
+    .filter((x) => x.isCompleted)
+    .sort((a, b) => b.ins.visitDate.localeCompare(a.ins.visitDate));
+
+  const stageCounts: Record<RegisterStage, number> = {
+    completed_closed: completedItems.length,
+    followup_done_pending_close: enriched.filter((x) => x.stage === 'followup_done_pending_close').length,
+    reply_received_reinspection_due: enriched.filter((x) => x.stage === 'reply_received_reinspection_due').length,
+    notice_issued_waiting_reply: enriched.filter((x) => x.stage === 'notice_issued_waiting_reply').length,
+    notice_pending: enriched.filter((x) => x.stage === 'notice_pending').length,
+  };
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = activeOfficer || 'Maharashtra FDA FSO Assistant';
+  wb.created = new Date();
+
+  // Tab 1: Combined Summary (Excel + Manual + PDF/Word)
+  const s1 = wb.addWorksheet('Summary');
+  s1.columns = [
+    { header: 'Report Metric (Excel + Manual + PDF/Word Combined)', key: 'metric', width: 48 },
+    { header: 'Count', key: 'val', width: 18 },
+  ];
+  styleHeaderRow(s1.getRow(1));
+  const claimedCount = enriched.filter(
+    (x) =>
+      Boolean(x.ins.taggedToFsoName) &&
+      Boolean(x.ins.assignedFsoName) &&
+      (x.ins.taggedToFsoName || '').toLowerCase() !== (x.ins.assignedFsoName || '').toLowerCase()
+  ).length;
+  s1.addRows([
+    { metric: 'Officer Scope', val: scope === 'my' && activeOfficer ? `${activeOfficer} (Own + Tagged)` : 'All Zone / Officers' },
+    { metric: 'Total Cases (Excel + Manual + PDF/Word)', val: enriched.length },
+    { metric: 'Completed / Closed Cases', val: completedItems.length },
+    { metric: 'Pending / Not Completed Cases', val: pendingItems.length },
+    { metric: '   1. Notice Yet to Issue (Inspection Only)', val: stageCounts.notice_pending },
+    { metric: '   2. FBO Reply Received — Re-Inspect Due', val: stageCounts.reply_received_reinspection_due },
+    { metric: '   3. Sec 32 Notice Issued — Waiting Reply', val: stageCounts.notice_issued_waiting_reply },
+    { metric: '   4. Follow-Up Done — Pending FoSCoS Closure', val: stageCounts.followup_done_pending_close },
+    { metric: 'Cases Claimed / Tagged from Other FSOs', val: claimedCount },
+    { metric: 'From Excel Register Only', val: enriched.filter((x) => x.ins.source === 'excel_register').length },
+    { metric: 'From Manual / PDF / Combined Entries', val: enriched.filter((x) => x.ins.source !== 'excel_register').length },
+  ]);
+  applyThinBorders(s1);
+
+  // Tab 2: Pending (Not Completed)
+  const s2 = wb.addWorksheet('Pending (Not Completed)');
+  s2.columns = [
+    { header: 'Sr.', key: 'sr', width: 6 },
+    { header: 'Priority Action Stage', key: 'stage', width: 32 },
+    { header: 'Handled / Tagged FSO', key: 'effFso', width: 18 },
+    { header: 'Original FSO', key: 'origFso', width: 16 },
+    { header: 'Source', key: 'source', width: 18 },
+    { header: 'Firm Name & Address', key: 'firm', width: 44 },
+    { header: 'Licence No.', key: 'lic', width: 18 },
+    { header: 'Inspection Date', key: 'vdate', width: 14 },
+    { header: 'Notice Offline', key: 'noff', width: 14 },
+    { header: 'Notice Online', key: 'nonl', width: 14 },
+    { header: 'Reply / Inward Ref', key: 'reply', width: 20 },
+    { header: 'Follow-Up Date', key: 'fdate', width: 18 },
+    { header: 'Attached Docs', key: 'docs', width: 13 },
+    { header: 'Notes / Remark', key: 'notes', width: 32 },
+  ];
+  styleHeaderRow(s2.getRow(1));
+  pendingItems.forEach((item, idx) => {
+    const { ins, shop } = item;
+    const firmText = shop
+      ? `${shop.shopName}${shop.ownerName ? ` (${shop.ownerName})` : ''}\n${shop.address || shop.wardArea || ''}`.trim()
+      : 'Unknown Firm';
+    s2.addRow({
+      sr: idx + 1,
+      stage: STAGE_LABEL_TEXT[item.stage],
+      effFso: item.effFso,
+      origFso: ins.assignedFsoName || item.effFso,
+      source: formatSourceLabel(ins.source),
+      firm: firmText,
+      lic: shop?.fssaiNo || '',
+      vdate: formatDisplayDate(ins.visitDate),
+      noff: formatDisplayDate(ins.noticeOfflineDate),
+      nonl: formatDisplayDate(ins.noticeOnlineDate),
+      reply: ins.answersReceivedDate
+        ? `${formatDisplayDate(ins.answersReceivedDate)}${ins.replyInwardRef ? ` (Ref ${ins.replyInwardRef})` : ''}`
+        : ins.replyInwardRef
+          ? `Ref #${ins.replyInwardRef}`
+          : ins.replyReceivedFlag
+            ? 'Yes'
+            : 'Pending',
+      fdate: ins.followupDatesText || formatDisplayDate(ins.reinspectionCompletedDate),
+      docs: item.filesCount,
+      notes: [ins.tagNote, ins.finalRemark, ins.notes].filter(Boolean).join(' · '),
+    });
+  });
+  applyThinBorders(s2);
+
+  // Tab 3: Completed & Closed
+  const s3 = wb.addWorksheet('Completed & Closed');
+  s3.columns = [
+    { header: 'Sr.', key: 'sr', width: 6 },
+    { header: 'Handled / Tagged FSO', key: 'effFso', width: 18 },
+    { header: 'Original FSO', key: 'origFso', width: 16 },
+    { header: 'Source', key: 'source', width: 18 },
+    { header: 'Firm Name & Address', key: 'firm', width: 44 },
+    { header: 'Licence No.', key: 'lic', width: 18 },
+    { header: 'Inspection Date', key: 'vdate', width: 14 },
+    { header: 'Follow-Up Date', key: 'fdate', width: 18 },
+    { header: 'Recommendation / Remark', key: 'rec', width: 34 },
+    { header: 'Closed on FoSCoS', key: 'closed', width: 16 },
+  ];
+  styleHeaderRow(s3.getRow(1));
+  completedItems.forEach((item, idx) => {
+    const { ins, shop } = item;
+    const firmText = shop
+      ? `${shop.shopName}${shop.ownerName ? ` (${shop.ownerName})` : ''}\n${shop.address || shop.wardArea || ''}`.trim()
+      : 'Unknown Firm';
+    s3.addRow({
+      sr: idx + 1,
+      effFso: item.effFso,
+      origFso: ins.assignedFsoName || item.effFso,
+      source: formatSourceLabel(ins.source),
+      firm: firmText,
+      lic: shop?.fssaiNo || '',
+      vdate: formatDisplayDate(ins.visitDate),
+      fdate: ins.followupDatesText || formatDisplayDate(ins.reinspectionCompletedDate),
+      rec: [ins.followupRecommendation, ins.finalRemark, ins.notes].filter(Boolean).join(' · '),
+      closed: ins.closedOnFoscos ? 'Yes' : 'Complied',
+    });
+  });
+  applyThinBorders(s3);
+
+  // Tab 4: Official 18-Column Register Format (Clean & lightweight, zero 450MB bloat)
+  const s4 = wb.addWorksheet('18-Col Zone Register');
+  s4.columns = [
+    { header: 'Sr. No', key: 'sr', width: 8 },
+    { header: 'FSO Name', key: 'fso', width: 15 },
+    { header: 'Inspection Date', key: 'idate', width: 14 },
+    { header: 'Firm Name and Address', key: 'firm', width: 46 },
+    { header: 'Licence No.', key: 'lic', width: 18 },
+    { header: 'Improvement notice Date offline', key: 'noff', width: 16 },
+    { header: 'improvement Notic online upload date', key: 'nonl', width: 16 },
+    { header: 'Reply Submitted by FBO Date', key: 'reply', width: 20 },
+    { header: 'Followup Inspection Date', key: 'fdate', width: 18 },
+    { header: 'Reccommndation after Followup inspection', key: 'frec', width: 28 },
+    { header: 'Hearing Date IF any', key: 'hdate', width: 14 },
+    { header: 'Hearing Order', key: 'hord', width: 16 },
+    { header: 'Post Inspection after if any', key: 'postd', width: 16 },
+    { header: 'Reccommndation', key: 'prec', width: 18 },
+    { header: 'Suspention', key: 'susp', width: 12 },
+    { header: 'Appel', key: 'app', width: 12 },
+    { header: 'Remark', key: 'rem', width: 30 },
+    { header: 'Closed on Foscos', key: 'closed', width: 15 },
+    { header: 'Tagged To (Override)', key: 'tagged', width: 18 },
+    { header: 'Entry Source', key: 'src', width: 18 },
+  ];
+  styleHeaderRow(s4.getRow(1));
+  enriched.forEach((item, idx) => {
+    const { ins, shop } = item;
+    const firmText = shop
+      ? `${shop.shopName}${shop.ownerName ? `, ${shop.ownerName}` : ''}\n${shop.address || ''}`.trim()
+      : 'Unknown Firm';
+    s4.addRow({
+      sr: ins.registerSrNo || String(idx + 1),
+      fso: ins.assignedFsoName || item.effFso,
+      idate: formatDisplayDate(ins.visitDate),
+      firm: firmText,
+      lic: shop?.fssaiNo || '',
+      noff: formatDisplayDate(ins.noticeOfflineDate),
+      nonl: formatDisplayDate(ins.noticeOnlineDate),
+      reply: ins.answersReceivedDate
+        ? formatDisplayDate(ins.answersReceivedDate)
+        : ins.replyInwardRef || (ins.replyReceivedFlag ? 'Yes' : ''),
+      fdate: ins.followupDatesText || (ins.reinspectionCompletedDate ? formatDisplayDate(ins.reinspectionCompletedDate) : ''),
+      frec: ins.followupRecommendation || '',
+      hdate: ins.hearingDate ? formatDisplayDate(ins.hearingDate) : 'NA',
+      hord: ins.hearingOrder || 'NA',
+      postd: ins.postInspectionDate || 'NA',
+      prec: ins.postRecommendation || 'NA',
+      susp: ins.suspensionStatus || 'NA',
+      app: ins.appealStatus || 'NA',
+      rem: ins.finalRemark || ins.notes || '',
+      closed: ins.closedOnFoscos ? 'Yes' : '',
+      tagged: ins.taggedToFsoName || '',
+      src: formatSourceLabel(ins.source),
+    });
+  });
+  applyThinBorders(s4);
+
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const stamp = new Date().toISOString().slice(0, 10);
+  const tagSlug =
+    scope === 'my' && activeOfficer ? activeOfficer.replace(/[^a-zA-Z0-9]+/g, '_') : 'Zone_All';
+  return {
+    blob,
+    fileName: `Combined_Improvement_Register_${tagSlug}_${stamp}.xlsx`,
+    pendingCount: pendingItems.length,
+    completedCount: completedItems.length,
+  };
+}
+
+export async function exportCombinedRegisterWorkbook(
+  scope: 'my' | 'all' = 'my',
+  explicitOfficer?: string
+): Promise<{ mode: 'shared' | 'downloaded'; pendingCount: number; completedCount: number }> {
+  const { blob, fileName, pendingCount, completedCount } = await buildCombinedRegisterWorkbookBlob(
+    scope,
+    explicitOfficer
+  );
+  const mode = await shareOrDownloadFile(blob, fileName, 'Combined FSO Improvement Register Report');
+  return { mode, pendingCount, completedCount };
 }

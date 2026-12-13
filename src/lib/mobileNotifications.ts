@@ -1,4 +1,5 @@
 import { daysDiffFromToday, todayISO } from './db';
+import { computeCombinedStage, isRecordForOfficer } from './registerSync';
 import type { MaskedAlertScheduleItem, StoredPushSubscription } from './server/alertScheduleStore';
 import type { FboShop, InspectionRecord, LegalCaseRecord, SampleRecord } from './types';
 
@@ -8,6 +9,7 @@ export interface MobileNotifyPrefs {
   telegramBotToken: string;
   telegramChatId: string;
   autoTelegramOnOpen: boolean;
+  includeAllZoneAlerts?: boolean;
   webPushEnabled: boolean;
   morningScheduleSyncEnabled: boolean;
   pushSubscription: StoredPushSubscription | null;
@@ -128,6 +130,8 @@ export function collectDueAlertsForNotification(params: {
   inspections: InspectionRecord[];
   samples: SampleRecord[];
   cases: LegalCaseRecord[];
+  activeOfficerName?: string;
+  includeAllOfficers?: boolean;
   referenceDateIso?: string;
 }): MaskedAlertScheduleItem[] {
   const shopMap = new Map(params.shops.map((s) => [s.id, s]));
@@ -148,18 +152,52 @@ export function collectDueAlertsForNotification(params: {
   };
 
   for (const ins of params.inspections) {
-    if (ins.outcome !== 'notice_sec32' || ins.reinspectionCompletedDate) continue;
-    const shopLabel = sanitizeShortShopLabel(shopMap.get(ins.shopId)?.shopName);
+    if (ins.outcome !== 'notice_sec32') continue;
+    const shop = shopMap.get(ins.shopId);
+    if (params.activeOfficerName && !params.includeAllOfficers) {
+      if (!isRecordForOfficer(ins, params.activeOfficerName, shop)) continue;
+    }
 
-    if (ins.answersReceivedDate && ins.reinspectionDueDate) {
-      const diff = dayDiff(ins.reinspectionDueDate) ?? 0;
+    const stage = computeCombinedStage(ins);
+    if (stage === 'completed_closed') continue;
+
+    const shopLabel = sanitizeShortShopLabel(shop?.shopName);
+    const taggedPrefix = ins.taggedToFsoName && ins.assignedFsoName && ins.taggedToFsoName !== ins.assignedFsoName
+      ? `[Tagged from ${ins.assignedFsoName}] `
+      : '';
+
+    if (stage === 'notice_pending') {
+      items.push({
+        id: `pending_notice_${ins.id}`,
+        shopLabel,
+        kind: 'notice_pending',
+        title: `${taggedPrefix}Inspection Done — Issue & Upload Sec 32 Notice`,
+        dueDate: ins.visitDate || baseDate,
+        urgency: 'urgent',
+        route: `/fbos?shopId=${encodeURIComponent(ins.shopId)}`,
+      });
+    } else if (stage === 'reply_received_reinspection_due') {
+      const due = ins.reinspectionDueDate || ins.answersReceivedDate || ins.visitDate || baseDate;
+      const diff = dayDiff(due) ?? 0;
+      const refTag = ins.replyInwardRef ? ` (Ref #${ins.replyInwardRef})` : '';
       items.push({
         id: `reinsp_${ins.id}`,
         shopLabel,
         kind: 'reinspection',
-        title: 'FBO Notice Answers Received — Re-Inspect',
-        dueDate: ins.reinspectionDueDate,
+        title: `${taggedPrefix}FBO Reply Received${refTag} — Re-Inspect Due`,
+        dueDate: due,
         urgency: diff <= 0 ? 'urgent' : 'upcoming',
+        route: `/fbos?shopId=${encodeURIComponent(ins.shopId)}`,
+      });
+    } else if (stage === 'followup_done_pending_close') {
+      const followupIso = ins.reinspectionCompletedDate || ins.visitDate || baseDate;
+      items.push({
+        id: `close_${ins.id}`,
+        shopLabel,
+        kind: 'foscos_close',
+        title: `${taggedPrefix}Follow-Up Done — Mark Closed on FoSCoS`,
+        dueDate: followupIso,
+        urgency: 'upcoming',
         route: `/fbos?shopId=${encodeURIComponent(ins.shopId)}`,
       });
     } else if (ins.noticeDueDate) {
@@ -169,7 +207,10 @@ export function collectDueAlertsForNotification(params: {
           id: `notice_${ins.id}`,
           shopLabel,
           kind: 'notice_overdue',
-          title: diff <= 0 ? 'Sec 32 Notice Expired — Re-Inspect / Escalate' : `Sec 32 Notice deadline (${diff}d)`,
+          title:
+            diff <= 0
+              ? `${taggedPrefix}Sec 32 Notice Expired — Check Reply / Escalate`
+              : `${taggedPrefix}Sec 32 Notice deadline (${diff}d)`,
           dueDate: ins.noticeDueDate,
           urgency: diff <= 0 ? 'urgent' : 'upcoming',
           route: `/fbos?shopId=${encodeURIComponent(ins.shopId)}`,

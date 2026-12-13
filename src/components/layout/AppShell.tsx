@@ -96,8 +96,16 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   );
 
   const dueAlertCount = useMemo(
-    () => collectDueAlertsForNotification({ shops, inspections, samples, cases }).length,
-    [shops, inspections, samples, cases]
+    () =>
+      collectDueAlertsForNotification({
+        shops,
+        inspections,
+        samples,
+        cases,
+        activeOfficerName: profile?.registerFsoName,
+        includeAllOfficers: notifyPrefs.includeAllZoneAlerts,
+      }).length,
+    [shops, inspections, samples, cases, profile?.registerFsoName, notifyPrefs.includeAllZoneAlerts]
   );
 
   const guidance = useMemo(
@@ -149,6 +157,8 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         inspections,
         samples,
         cases,
+        activeOfficerName: profile?.registerFsoName,
+        includeAllOfficers: notifyPrefs.includeAllZoneAlerts,
       });
 
       if (syncEnabled && notifyPrefs.deviceId) {
@@ -168,7 +178,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     }, 1500);
 
     return () => window.clearTimeout(timer);
-  }, [shops, inspections, samples, cases, notifyPrefs]);
+  }, [shops, inspections, samples, cases, notifyPrefs, profile?.registerFsoName]);
 
   function openProfileModal() {
     setHasPinConfigured(Boolean(localStorage.getItem('fso_pin_hash')));
@@ -365,6 +375,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           inspections={inspections}
           samples={samples}
           cases={cases}
+          activeOfficerName={profile?.registerFsoName}
           onClose={() => setAlertsModalOpen(false)}
         />
       )}
@@ -398,6 +409,16 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                   value={formState.name}
                   onChange={(e) => setFormState({ ...formState, name: e.target.value })}
                   placeholder="e.g., Priya Kulkarni"
+                  className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-ink-secondary">Zone Register Name (Excel / Alerts)</span>
+                <input
+                  type="text"
+                  value={formState.registerFsoName || ''}
+                  onChange={(e) => setFormState({ ...formState, registerFsoName: e.target.value })}
+                  placeholder="e.g., H.A.Yeole / A.S.Jadhav"
                   className="w-full px-3 py-2 rounded-lg border border-line bg-surface-muted text-ink"
                 />
               </label>

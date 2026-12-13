@@ -67,6 +67,7 @@ export interface OfficerProfile {
   name: string;
   designation: string;
   fsoCode: string;
+  registerFsoName?: string;
   talukaWard: string;
   district: string;
   officeAddress: string;
@@ -87,6 +88,9 @@ export interface FboShop {
   category: string;
   noticeStatus: ShopNoticeStatus;
   lastInspectedDate?: string;
+  assignedFsoName?: string;
+  taggedToFsoName?: string;
+  tagNote?: string;
   tags?: string[];
   extraFields?: Record<string, string>;
   createdAt: number;
@@ -123,6 +127,8 @@ export interface StoredFile {
   createdAt: number;
 }
 
+export type InspectionSource = 'manual' | 'pdf_upload' | 'excel_register' | 'combined';
+
 export interface InspectionRecord {
   id: string;
   shopId: string;
@@ -132,14 +138,35 @@ export interface InspectionRecord {
   notes: string;
   defects: string[];
   outcome: VisitOutcome;
+  source?: InspectionSource;
+  registerSrNo?: string;
+  assignedFsoName?: string;
+  taggedToFsoName?: string;
+  taggedAt?: number;
+  tagNote?: string;
   noticeRefNo?: string;
   noticeDaysGiven?: number;
   noticeDueDate?: string;
+  noticeOfflineDate?: string;
+  noticeOnlineDate?: string;
+  replyInwardRef?: string;
+  replyReceivedFlag?: boolean;
   answersReceivedDate?: string;
   answersSummary?: string;
   reinspectionDueDate?: string;
   reinspectionCompletedDate?: string;
   reinspectionResult?: 'complied' | 'escalated_do';
+  followupDatesText?: string;
+  followupRecommendation?: string;
+  hearingDate?: string;
+  hearingOrder?: string;
+  postInspectionDate?: string;
+  postRecommendation?: string;
+  suspensionStatus?: string;
+  appealStatus?: string;
+  finalRemark?: string;
+  closedOnFoscos?: boolean;
+  dataQualityNote?: string;
   extraFields?: Record<string, string>;
   createdAt: number;
   updatedAt: number;

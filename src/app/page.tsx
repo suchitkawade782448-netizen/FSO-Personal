@@ -29,11 +29,13 @@ import { db, daysDiffFromToday, formatBytes, formatDisplayDate, todayISO } from 
 import { downloadReinspectionCalendarIcs } from '@/lib/caseExporter';
 import { clearSampleDemoData, loadSampleDemoData } from '@/lib/demoData';
 import { normalizeSearchText } from '@/lib/marathiTools';
+import { computeCombinedStage, isRecordForOfficer } from '@/lib/registerSync';
 import type { FboShop, InspectionRecord, StoredFile } from '@/lib/types';
 
 export default function HomePage() {
   const router = useRouter();
   const { drafts, updateSection } = useWorkspaceDrafts();
+  const profile = useLiveQuery(() => db.profile.get('default'), []);
   const shops = useLiveQuery(() => db.shops.orderBy('shopName').toArray(), [], []);
   const files = useLiveQuery(() => db.files.orderBy('createdAt').reverse().toArray(), [], []);
   const inspections = useLiveQuery(() => db.inspections.orderBy('createdAt').reverse().toArray(), [], []);
@@ -72,21 +74,59 @@ export default function HomePage() {
       label: string;
     }[] = [];
 
+    const officerName = profile?.registerFsoName;
     for (const ins of inspections) {
-      if (ins.outcome !== 'notice_sec32' || ins.reinspectionCompletedDate) continue;
+      if (ins.outcome !== 'notice_sec32') continue;
       const shop = shopMap.get(ins.shopId);
       if (!shop) continue;
+      if (officerName && !isRecordForOfficer(ins, officerName, shop)) continue;
 
-      if (ins.answersReceivedDate && ins.reinspectionDueDate) {
-        const diff = daysDiffFromToday(ins.reinspectionDueDate) ?? 0;
+      const stage = computeCombinedStage(ins);
+      if (stage === 'completed_closed') continue;
+
+      const tagNote =
+        ins.taggedToFsoName && ins.assignedFsoName && ins.taggedToFsoName !== ins.assignedFsoName
+          ? `[Tagged from ${ins.assignedFsoName}] `
+          : '';
+
+      if (stage === 'notice_pending') {
+        const due = ins.visitDate || todayISO();
+        list.push({
+          id: ins.id,
+          kind: 'notice_overdue',
+          shop,
+          inspection: ins,
+          dueDate: due,
+          diffDays: daysDiffFromToday(due) ?? 0,
+          label: `${tagNote}Inspection Done — Issue & Upload Sec 32 Notice`,
+        });
+      } else if (stage === 'reply_received_reinspection_due') {
+        const due = ins.reinspectionDueDate || ins.answersReceivedDate || ins.visitDate || todayISO();
+        const diff = daysDiffFromToday(due) ?? 0;
+        const replyInfo = ins.answersReceivedDate
+          ? formatDisplayDate(ins.answersReceivedDate)
+          : ins.replyInwardRef
+            ? `Inward Ref #${ins.replyInwardRef}`
+            : 'Reply Logged';
         list.push({
           id: ins.id,
           kind: 'answers_received',
           shop,
           inspection: ins,
-          dueDate: ins.reinspectionDueDate,
+          dueDate: due,
           diffDays: diff,
-          label: `FBO Answers Received (${formatDisplayDate(ins.answersReceivedDate)}) — Re-Inspect Now!`,
+          label: `${tagNote}FBO Answers Received (${replyInfo}) — Re-Inspect Now!`,
+        });
+      } else if (stage === 'followup_done_pending_close') {
+        const due = ins.reinspectionCompletedDate || ins.visitDate || todayISO();
+        list.push({
+          id: ins.id,
+          kind: 'notice_due_soon',
+          shop,
+          inspection: ins,
+          dueDate: due,
+          diffDays: daysDiffFromToday(due) ?? 0,
+          label: `${tagNote}Follow-Up Done — Mark Closed on FoSCoS`,
         });
       } else if (ins.noticeDueDate) {
         const diff = daysDiffFromToday(ins.noticeDueDate) ?? 0;
@@ -98,7 +138,7 @@ export default function HomePage() {
             inspection: ins,
             dueDate: ins.noticeDueDate,
             diffDays: diff,
-            label: `14+ Day Notice Expired (${Math.abs(diff)}d ago, no reply) — Re-Inspect / Escalate`,
+            label: `${tagNote}14+ Day Notice Expired (${Math.abs(diff)}d ago, no reply) — Re-Inspect / Escalate`,
           });
         } else if (diff <= 7) {
           list.push({
@@ -108,14 +148,14 @@ export default function HomePage() {
             inspection: ins,
             dueDate: ins.noticeDueDate,
             diffDays: diff,
-            label: `Sec 32 Notice deadline in ${diff} day(s)`,
+            label: `${tagNote}Sec 32 Notice deadline in ${diff} day(s)`,
           });
         }
       }
     }
 
     return list.sort((a, b) => a.diffDays - b.diffDays);
-  }, [inspections, shopMap]);
+  }, [inspections, shopMap, profile?.registerFsoName]);
 
   const legalDeadlines = useMemo(() => {
     const items: {

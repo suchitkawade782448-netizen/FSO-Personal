@@ -31,6 +31,8 @@ import {
   MonthlyActivityBarChart,
 } from '@/components/analytics/FsoCharts';
 import FilePreviewModal from '@/components/field/FilePreviewModal';
+import ImprovementRegisterPanel from '@/components/field/ImprovementRegisterPanel';
+import RegisterImportModal from '@/components/field/RegisterImportModal';
 import { useWorkspaceDrafts, type ReportsTab } from '@/context/WorkspaceContext';
 import { db, formatBytes, formatDisplayDate, getStorageSummary, todayISO } from '@/lib/db';
 import {
@@ -39,6 +41,7 @@ import {
   type FssMinSampleItem,
   type FssPenaltyItem,
 } from '@/lib/referenceCache';
+import { parseImprovementRegisterFile, type ParsedImprovementRegisterResult } from '@/lib/registerParser';
 import type { DocCategory, StoredFile } from '@/lib/types';
 import {
   BackupPasswordError,
@@ -59,7 +62,11 @@ import {
   subscribeDriveState,
   syncVaultToGoogleDrive,
 } from '@/lib/googleDriveSync';
-import { exportChargeHandoverWorkbook, exportMonthlyMisWorkbook } from '@/lib/excelEngine';
+import {
+  exportChargeHandoverWorkbook,
+  exportCombinedRegisterWorkbook,
+  exportMonthlyMisWorkbook,
+} from '@/lib/excelEngine';
 
 type MinSampleItem = FssMinSampleItem;
 type PenaltyItem = FssPenaltyItem;
@@ -84,6 +91,12 @@ function ReportsAndBackupInner() {
   });
   const [exportingMis, setExportingMis] = useState(false);
   const [exportingHandover, setExportingHandover] = useState(false);
+  const [exportingCombined, setExportingCombined] = useState<'my' | 'all' | null>(null);
+  const [pendingRegisterImport, setPendingRegisterImport] = useState<{
+    parsed: ParsedImprovementRegisterResult;
+    fileName: string;
+  } | null>(null);
+  const registerUploadRef = useRef<HTMLInputElement>(null);
   const [backingUp, setBackingUp] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -184,6 +197,40 @@ function ReportsAndBackupInner() {
       setStatusMsg(err instanceof Error ? err.message : 'Handover export failed.');
     } finally {
       setExportingHandover(false);
+    }
+  }
+
+  async function handleExportCombined(scope: 'my' | 'all') {
+    setExportingCombined(scope);
+    setStatusMsg(null);
+    try {
+      const officer = profile?.registerFsoName || profile?.name || undefined;
+      const res = await exportCombinedRegisterWorkbook(scope, officer);
+      setStatusMsg(
+        `Exported Combined Report (${res.pendingCount} Pending + ${res.completedCount} Completed across Excel, Manual & PDF/Word entries)!`
+      );
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Combined Excel export failed.');
+    } finally {
+      setExportingCombined(null);
+    }
+  }
+
+  async function handleUploadZoneRegister(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setStatusMsg('Reading Zone Improvement Register Excel (streaming mode)...');
+    try {
+      const parsed = await parseImprovementRegisterFile(file);
+      if (!parsed || parsed.rows.length === 0) {
+        setStatusMsg('Could not detect Improvement Register columns (FSO Name, Firm Name & Address, Licence No.).');
+        return;
+      }
+      setStatusMsg(null);
+      setPendingRegisterImport({ parsed, fileName: file.name });
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Failed to parse Excel register.');
     }
   }
 
@@ -532,7 +579,55 @@ function ReportsAndBackupInner() {
                   {exportingHandover ? 'Preparing...' : 'Charge Handover Pack (.xlsx)'}
                 </button>
               </div>
+
+              <div className="pt-3 border-t border-line-subtle flex flex-wrap items-center gap-2 text-xs">
+                <input
+                  ref={registerUploadRef}
+                  type="file"
+                  accept=".xlsx"
+                  onChange={handleUploadZoneRegister}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => registerUploadRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-semibold bg-surface-muted text-ink border border-line hover:border-brand cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 text-brand" />
+                  Upload Zone Improvement Register (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  disabled={exportingCombined !== null || inspections.length === 0}
+                  onClick={() => handleExportCombined('my')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {exportingCombined === 'my'
+                    ? 'Exporting...'
+                    : 'My Combined Completed vs Pending (.xlsx)'}
+                </button>
+                <button
+                  type="button"
+                  disabled={exportingCombined !== null || inspections.length === 0}
+                  onClick={() => handleExportCombined('all')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-semibold bg-action-dark text-action-dark-fg hover:bg-action-dark-hover disabled:opacity-50 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {exportingCombined === 'all' ? 'Exporting...' : 'All Zone Combined (.xlsx)'}
+                </button>
+              </div>
             </section>
+
+            <div className="no-print">
+              <ImprovementRegisterPanel
+                profile={profile}
+                shops={shops}
+                inspections={inspections}
+                files={files}
+                onTriggerUploadRegister={() => registerUploadRef.current?.click()}
+              />
+            </div>
 
             {/* Printable A4 Monthly MIS Summary Sheet */}
             <article className="bg-white rounded-2xl border border-slate-300 p-5 sm:p-7 space-y-4 text-slate-900 shadow-xs print:border-0 print:shadow-none print:p-3 print-reset-scroll">
@@ -1033,6 +1128,20 @@ function ReportsAndBackupInner() {
 
       {previewFile && (
         <FilePreviewModal file={previewFile} shops={shops} onClose={() => setPreviewFile(null)} />
+      )}
+      {pendingRegisterImport && (
+        <RegisterImportModal
+          parsed={pendingRegisterImport.parsed}
+          fileName={pendingRegisterImport.fileName}
+          initialOfficerName={profile?.registerFsoName || profile?.name}
+          onClose={() => setPendingRegisterImport(null)}
+          onImported={(summary) => {
+            setPendingRegisterImport(null);
+            setStatusMsg(
+              `Imported ${summary.totalRows} Improvement Register rows (${summary.createdShops} new shops, ${summary.createdInspections + summary.updatedInspections} records tagged under "${summary.selectedOfficer}").`
+            );
+          }}
+        />
       )}
     </div>
   );

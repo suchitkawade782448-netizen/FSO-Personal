@@ -49,6 +49,8 @@ export function VisitEntryForm({
     setSavedBanner(null);
     try {
       const now = Date.now();
+      const profile = await db.profile.get('default');
+      const officerName = profile?.registerFsoName || profile?.name || undefined;
       const noticeDueDate = outcome === 'notice_sec32' ? addDaysISO(visitDate, noticeDays) : undefined;
       let targetShopId = effectiveShopId;
       let displayShopName = shops.find((s) => s.id === effectiveShopId)?.shopName || 'Shop';
@@ -84,6 +86,7 @@ export function VisitEntryForm({
               category: 'General',
               noticeStatus: outcome === 'notice_sec32' ? 'notice_sent' : 'none',
               lastInspectedDate: visitDate,
+              assignedFsoName: officerName,
               createdAt: now,
               updatedAt: now,
             });
@@ -98,8 +101,14 @@ export function VisitEntryForm({
             visitDate,
             notes: notes.trim(),
             outcome,
+            source:
+              existingInspection.source === 'excel_register' || existingInspection.source === 'pdf_upload'
+                ? 'combined'
+                : existingInspection.source || 'manual',
             noticeDaysGiven: outcome === 'notice_sec32' ? noticeDays : undefined,
             noticeDueDate,
+            noticeOfflineDate:
+              outcome === 'notice_sec32' ? existingInspection.noticeOfflineDate || visitDate : existingInspection.noticeOfflineDate,
             updatedAt: now,
           });
         } else {
@@ -112,8 +121,11 @@ export function VisitEntryForm({
             notes: notes.trim(),
             defects: [],
             outcome,
+            source: 'manual',
+            assignedFsoName: officerName,
             noticeDaysGiven: outcome === 'notice_sec32' ? noticeDays : undefined,
             noticeDueDate,
+            noticeOfflineDate: outcome === 'notice_sec32' ? visitDate : undefined,
             createdAt: now,
             updatedAt: now,
           });

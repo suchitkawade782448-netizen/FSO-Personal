@@ -113,6 +113,7 @@ export async function saveStagedFileToVault(item: StagedDropItem): Promise<Store
   const now = Date.now();
   const today = todayISO();
   const profile = await db.profile.get('default');
+  const officerName = profile?.registerFsoName || profile?.name || undefined;
   const reinspectDays = profile?.defaultReinspectDays || 5;
   const noticeDays = profile?.defaultNoticeDays || 14;
   const detectedDate = item.extractedMeta.detectedDate || today;
@@ -148,6 +149,7 @@ export async function saveStagedFileToVault(item: StagedDropItem): Promise<Store
         category: 'General',
         noticeStatus: 'none',
         lastInspectedDate: detectedDate,
+        assignedFsoName: officerName,
         createdAt: now,
         updatedAt: now,
       };
@@ -202,6 +204,11 @@ export async function saveStagedFileToVault(item: StagedDropItem): Promise<Store
       if (activeNotice) {
         await db.inspections.update(activeNotice.id, {
           answersReceivedDate: today,
+          replyReceivedFlag: true,
+          source:
+            activeNotice.source === 'excel_register' || activeNotice.source === 'manual'
+              ? 'combined'
+              : activeNotice.source || 'pdf_upload',
           answersSummary: item.notes.trim() || `FBO Answers uploaded (${item.originalFile.name})`,
           reinspectionDueDate: reinspectDue,
           updatedAt: now,
@@ -215,6 +222,9 @@ export async function saveStagedFileToVault(item: StagedDropItem): Promise<Store
           notes: item.notes.trim() || `FBO Answers uploaded (${item.originalFile.name})`,
           defects: [],
           outcome: 'notice_sec32',
+          source: 'pdf_upload',
+          assignedFsoName: shop.taggedToFsoName || shop.assignedFsoName || officerName,
+          replyReceivedFlag: true,
           answersReceivedDate: today,
           answersSummary: item.notes.trim() || 'Uploaded via Dropzone',
           reinspectionDueDate: reinspectDue,
@@ -229,21 +239,42 @@ export async function saveStagedFileToVault(item: StagedDropItem): Promise<Store
         lastInspectedDate: detectedDate,
         updatedAt: now,
       });
-      await db.inspections.put({
-        id: uid('ins'),
-        shopId: shop.id,
-        foscorisRefId: item.extractedMeta.refNo,
-        visitType: 'routine',
-        visitDate: detectedDate,
-        notes: item.notes.trim() || `Improvement Notice uploaded (${item.originalFile.name})`,
-        defects: [],
-        outcome: 'notice_sec32',
-        noticeRefNo: item.extractedMeta.refNo,
-        noticeDaysGiven: noticeDays,
-        noticeDueDate: due,
-        createdAt: now,
-        updatedAt: now,
-      });
+      const existingOpen = await db.inspections
+        .where('shopId')
+        .equals(shop.id)
+        .filter((ins) => !ins.closedOnFoscos && !ins.reinspectionCompletedDate)
+        .first();
+      if (existingOpen) {
+        await db.inspections.update(existingOpen.id, {
+          foscorisRefId: item.extractedMeta.refNo || existingOpen.foscorisRefId,
+          outcome: 'notice_sec32',
+          source: existingOpen.source === 'excel_register' || existingOpen.source === 'manual' ? 'combined' : 'pdf_upload',
+          noticeRefNo: item.extractedMeta.refNo || existingOpen.noticeRefNo,
+          noticeDaysGiven: noticeDays,
+          noticeDueDate: due,
+          noticeOfflineDate: existingOpen.noticeOfflineDate || detectedDate,
+          updatedAt: now,
+        });
+      } else {
+        await db.inspections.put({
+          id: uid('ins'),
+          shopId: shop.id,
+          foscorisRefId: item.extractedMeta.refNo,
+          visitType: 'routine',
+          visitDate: detectedDate,
+          notes: item.notes.trim() || `Improvement Notice uploaded (${item.originalFile.name})`,
+          defects: [],
+          outcome: 'notice_sec32',
+          source: 'pdf_upload',
+          assignedFsoName: shop.taggedToFsoName || shop.assignedFsoName || officerName,
+          noticeRefNo: item.extractedMeta.refNo,
+          noticeDaysGiven: noticeDays,
+          noticeDueDate: due,
+          noticeOfflineDate: detectedDate,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
     } else if (item.selectedCategory === 'portal_inspection') {
       await db.shops.update(shop.id, {
         lastInspectedDate: detectedDate,
@@ -258,6 +289,8 @@ export async function saveStagedFileToVault(item: StagedDropItem): Promise<Store
         notes: item.notes.trim() || `Portal inspection PDF uploaded (${item.originalFile.name})`,
         defects: [],
         outcome: 'clean',
+        source: 'pdf_upload',
+        assignedFsoName: shop.taggedToFsoName || shop.assignedFsoName || officerName,
         createdAt: now,
         updatedAt: now,
       });
@@ -270,6 +303,7 @@ export async function saveStagedFileToVault(item: StagedDropItem): Promise<Store
 
 export async function markNoticeAnswersReceived(ins: InspectionRecord): Promise<void> {
   const profile = await db.profile.get('default');
+  const officerName = profile?.registerFsoName || profile?.name || undefined;
   const reinspectDays = profile?.defaultReinspectDays || 5;
   const today = todayISO();
   const due = addDaysISO(today, reinspectDays);
@@ -278,6 +312,8 @@ export async function markNoticeAnswersReceived(ins: InspectionRecord): Promise<
   await db.transaction('rw', [db.inspections, db.shops], async () => {
     await db.inspections.update(ins.id, {
       answersReceivedDate: today,
+      replyReceivedFlag: true,
+      assignedFsoName: ins.assignedFsoName || officerName,
       reinspectionDueDate: due,
       updatedAt: now,
     });

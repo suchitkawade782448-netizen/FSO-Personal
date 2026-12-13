@@ -1,0 +1,450 @@
+import { addDaysISO, db, todayISO, uid } from './db';
+import { findMatchingShop } from './fileExtractor';
+import type { ParsedImprovementRegisterResult, RegisterStage } from './registerParser';
+import type { FboShop, InspectionRecord, ShopNoticeStatus } from './types';
+
+export interface RegisterImportSummary {
+  totalRows: number;
+  createdShops: number;
+  updatedShops: number;
+  createdInspections: number;
+  updatedInspections: number;
+  selectedOfficer: string;
+}
+
+export function normalizeOfficerKey(name?: string): string {
+  return (name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+export function getEffectiveOfficer(
+  ins: Pick<InspectionRecord, 'assignedFsoName' | 'taggedToFsoName'>,
+  shop?: Pick<FboShop, 'assignedFsoName' | 'taggedToFsoName'>
+): string {
+  return (
+    ins.taggedToFsoName?.trim() ||
+    ins.assignedFsoName?.trim() ||
+    shop?.taggedToFsoName?.trim() ||
+    shop?.assignedFsoName?.trim() ||
+    ''
+  );
+}
+
+/**
+ * Returns true if this record belongs to `myOfficerName` OR was manually created /
+ * uploaded via PDF/Word by the current officer without an external FSO assignment.
+ */
+export function isRecordForOfficer(
+  ins: InspectionRecord,
+  myOfficerName?: string,
+  shop?: FboShop
+): boolean {
+  const myKey = normalizeOfficerKey(myOfficerName);
+  if (!myKey) return true;
+  const eff = normalizeOfficerKey(getEffectiveOfficer(ins, shop));
+  if (!eff) return ins.source !== 'excel_register';
+  return eff === myKey;
+}
+
+export function computeCombinedStage(ins: InspectionRecord): RegisterStage {
+  if (ins.closedOnFoscos) return 'completed_closed';
+  if (ins.outcome === 'clean') return 'completed_closed';
+
+  const followupDone =
+    Boolean(ins.reinspectionCompletedDate) ||
+    Boolean(ins.followupDatesText?.trim()) ||
+    Boolean(ins.followupRecommendation?.trim()) ||
+    ins.reinspectionResult === 'complied';
+
+  if (followupDone) {
+    // Non-excel local entries marked complied count as completed
+    if (ins.source !== 'excel_register' && ins.source !== 'combined' && ins.reinspectionResult === 'complied') {
+      return 'completed_closed';
+    }
+    return 'followup_done_pending_close';
+  }
+
+  const replyDone =
+    Boolean(ins.answersReceivedDate) ||
+    Boolean(ins.replyReceivedFlag) ||
+    Boolean(ins.replyInwardRef?.trim());
+
+  if (replyDone) return 'reply_received_reinspection_due';
+
+  const hasNotice =
+    ins.outcome === 'notice_sec32' &&
+    (Boolean(ins.noticeOfflineDate) ||
+      Boolean(ins.noticeOnlineDate) ||
+      Boolean(ins.noticeDueDate) ||
+      ins.source !== 'excel_register');
+
+  if (hasNotice || ins.outcome === 'panchnama_seizure' || ins.outcome === 'sample_taken') {
+    return 'notice_issued_waiting_reply';
+  }
+  return 'notice_pending';
+}
+
+function stageToShopNoticeStatus(stage: RegisterStage): ShopNoticeStatus {
+  switch (stage) {
+    case 'completed_closed':
+      return 'closed';
+    case 'followup_done_pending_close':
+    case 'reply_received_reinspection_due':
+      return 'answers_received';
+    case 'notice_issued_waiting_reply':
+    case 'notice_pending':
+      return 'notice_sent';
+  }
+}
+
+export async function importImprovementRegisterToDb(
+  parsed: ParsedImprovementRegisterResult,
+  selectedOfficerName: string
+): Promise<RegisterImportSummary> {
+  const now = Date.now();
+  const today = todayISO();
+  const cleanOfficer = selectedOfficerName.trim();
+
+  const existingProfile = await db.profile.get('default');
+  const noticeDays = existingProfile?.defaultNoticeDays || 14;
+  const reinspectDays = existingProfile?.defaultReinspectDays || 5;
+
+  let createdShops = 0;
+  let updatedShops = 0;
+  let createdInspections = 0;
+  let updatedInspections = 0;
+
+  await db.transaction('rw', [db.shops, db.inspections, db.profile], async () => {
+    if (cleanOfficer && existingProfile) {
+      await db.profile.update('default', {
+        registerFsoName: cleanOfficer,
+        name: existingProfile.name || cleanOfficer,
+        updatedAt: now,
+      });
+    }
+
+    const liveShops = await db.shops.toArray();
+    const liveInspections = await db.inspections.toArray();
+
+    const shopByLic = new Map<string, FboShop>();
+    for (const s of liveShops) {
+      const lic = (s.fssaiNo || '').replace(/\s+/g, '');
+      if (lic) shopByLic.set(lic, s);
+    }
+
+    const inspByKey = new Map<string, InspectionRecord>();
+    for (const ins of liveInspections) {
+      inspByKey.set(`${ins.shopId}::${ins.visitDate}`, ins);
+    }
+
+    const shopsToPut = new Map<string, FboShop>();
+    const inspsToPut = new Map<string, InspectionRecord>();
+
+    for (const row of parsed.rows) {
+      const cleanLic = (row.fssaiNo || '').replace(/\s+/g, '');
+      let shop = cleanLic ? shopByLic.get(cleanLic) : undefined;
+      if (!shop) {
+        shop = findMatchingShop(liveShops, cleanLic, row.shopName, '', '') || undefined;
+      }
+
+      const visitDate = row.inspectionDateIso || today;
+      const stageStatus = stageToShopNoticeStatus(row.stage);
+
+      if (!shop) {
+        const newShop: FboShop = {
+          id: uid('shop'),
+          shopName: row.shopName,
+          ownerName: row.ownerName,
+          fssaiNo: cleanLic,
+          phone: '',
+          address: row.address,
+          wardArea: row.wardArea,
+          category: 'General',
+          noticeStatus: stageStatus,
+          lastInspectedDate: visitDate,
+          assignedFsoName: row.fsoName,
+          createdAt: now,
+          updatedAt: now,
+        };
+        liveShops.push(newShop);
+        if (cleanLic) shopByLic.set(cleanLic, newShop);
+        shop = newShop;
+        shopsToPut.set(shop.id, shop);
+        createdShops++;
+      } else {
+        const mergedShop: FboShop = {
+          ...shop,
+          ownerName: shop.ownerName || row.ownerName,
+          address: shop.address || row.address,
+          wardArea: shop.wardArea || row.wardArea,
+          assignedFsoName: shop.assignedFsoName || row.fsoName,
+          lastInspectedDate:
+            !shop.lastInspectedDate || visitDate >= shop.lastInspectedDate
+              ? visitDate
+              : shop.lastInspectedDate,
+          noticeStatus:
+            shop.noticeStatus === 'escalated'
+              ? 'escalated'
+              : row.stage === 'completed_closed'
+                ? 'closed'
+                : stageStatus,
+          updatedAt: now,
+        };
+        if (cleanLic) shopByLic.set(cleanLic, mergedShop);
+        shopsToPut.set(mergedShop.id, mergedShop);
+        shop = mergedShop;
+        updatedShops++;
+      }
+
+      const noticeBase = row.noticeOfflineDateIso || row.noticeOnlineDateIso || visitDate;
+      const noticeDueDate =
+        row.noticeOfflineDateIso || row.noticeOnlineDateIso ? addDaysISO(noticeBase, noticeDays) : undefined;
+      const replyBase = row.replyDateIso || (row.replyReceived ? today : undefined);
+      const reinspectDue =
+        row.replyReceived && !row.followupDone && !row.closedOnFoscos && replyBase
+          ? addDaysISO(replyBase, reinspectDays)
+          : undefined;
+
+      const lookupKey = `${shop.id}::${visitDate}`;
+      const existingIns = inspByKey.get(lookupKey);
+
+      const summaryNotes = [
+        row.followupRecommendation,
+        row.finalRemark,
+        row.hearingOrder ? `Hearing: ${row.hearingOrder}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      if (existingIns) {
+        const nextSource =
+          existingIns.source && existingIns.source !== 'excel_register' ? 'combined' : 'excel_register';
+        const mergedIns: InspectionRecord = {
+          ...existingIns,
+          source: nextSource,
+          registerSrNo: row.srNo || existingIns.registerSrNo,
+          assignedFsoName: row.fsoName || existingIns.assignedFsoName,
+          // Preserve manual tag override if officer already claimed this case
+          taggedToFsoName: existingIns.taggedToFsoName,
+          taggedAt: existingIns.taggedAt,
+          tagNote: existingIns.tagNote,
+          noticeOfflineDate: row.noticeOfflineDateIso || existingIns.noticeOfflineDate,
+          noticeOnlineDate: row.noticeOnlineDateIso || existingIns.noticeOnlineDate,
+          noticeDueDate: noticeDueDate || existingIns.noticeDueDate,
+          replyInwardRef: row.replyInwardRef || existingIns.replyInwardRef,
+          replyReceivedFlag: row.replyReceived || existingIns.replyReceivedFlag,
+          answersReceivedDate: row.replyDateIso || existingIns.answersReceivedDate,
+          answersSummary:
+            row.replyInwardRef && !existingIns.answersSummary
+              ? `Reply Ref: ${row.replyRaw}`
+              : existingIns.answersSummary,
+          reinspectionDueDate: reinspectDue || existingIns.reinspectionDueDate,
+          reinspectionCompletedDate: row.followupDateIso || existingIns.reinspectionCompletedDate,
+          followupDatesText: row.followupDatesText || existingIns.followupDatesText,
+          followupRecommendation: row.followupRecommendation || existingIns.followupRecommendation,
+          hearingDate: row.hearingDateIso || existingIns.hearingDate,
+          hearingOrder: row.hearingOrder || existingIns.hearingOrder,
+          postInspectionDate: row.postInspectionRaw || existingIns.postInspectionDate,
+          postRecommendation: row.postRecommendation || existingIns.postRecommendation,
+          suspensionStatus: row.suspensionStatus || existingIns.suspensionStatus,
+          appealStatus: row.appealStatus || existingIns.appealStatus,
+          finalRemark: row.finalRemark || existingIns.finalRemark,
+          closedOnFoscos: row.closedOnFoscos || existingIns.closedOnFoscos,
+          reinspectionResult: row.closedOnFoscos ? 'complied' : existingIns.reinspectionResult,
+          dataQualityNote: row.dataQualityNotes.join('; ') || undefined,
+          notes: existingIns.notes || summaryNotes || 'Imported from Improvement Register Excel',
+          updatedAt: now,
+        };
+        inspByKey.set(lookupKey, mergedIns);
+        inspsToPut.set(mergedIns.id, mergedIns);
+        updatedInspections++;
+      } else {
+        const freshIns: InspectionRecord = {
+          id: uid('ins'),
+          shopId: shop.id,
+          visitType: 'routine',
+          visitDate,
+          notes: summaryNotes || 'Imported from Improvement Register Excel',
+          defects: [],
+          outcome: 'notice_sec32',
+          source: 'excel_register',
+          registerSrNo: row.srNo,
+          assignedFsoName: row.fsoName,
+          noticeOfflineDate: row.noticeOfflineDateIso,
+          noticeOnlineDate: row.noticeOnlineDateIso,
+          noticeDueDate,
+          replyInwardRef: row.replyInwardRef,
+          replyReceivedFlag: row.replyReceived,
+          answersReceivedDate: row.replyDateIso,
+          answersSummary: row.replyRaw ? `Register Reply: ${row.replyRaw}` : undefined,
+          reinspectionDueDate: reinspectDue,
+          reinspectionCompletedDate: row.followupDateIso,
+          reinspectionResult: row.closedOnFoscos ? 'complied' : undefined,
+          followupDatesText: row.followupDatesText || undefined,
+          followupRecommendation: row.followupRecommendation || undefined,
+          hearingDate: row.hearingDateIso,
+          hearingOrder: row.hearingOrder || undefined,
+          postInspectionDate: row.postInspectionRaw || undefined,
+          postRecommendation: row.postRecommendation || undefined,
+          suspensionStatus: row.suspensionStatus || undefined,
+          appealStatus: row.appealStatus || undefined,
+          finalRemark: row.finalRemark || undefined,
+          closedOnFoscos: row.closedOnFoscos,
+          dataQualityNote: row.dataQualityNotes.join('; ') || undefined,
+          createdAt: now,
+          updatedAt: now,
+        };
+        inspByKey.set(lookupKey, freshIns);
+        inspsToPut.set(freshIns.id, freshIns);
+        createdInspections++;
+      }
+    }
+
+    if (shopsToPut.size > 0) {
+      await db.shops.bulkPut(Array.from(shopsToPut.values()));
+    }
+    if (inspsToPut.size > 0) {
+      await db.inspections.bulkPut(Array.from(inspsToPut.values()));
+    }
+  });
+
+  return {
+    totalRows: parsed.rows.length,
+    createdShops,
+    updatedShops,
+    createdInspections,
+    updatedInspections,
+    selectedOfficer: cleanOfficer,
+  };
+}
+
+export async function tagInspectionsToOfficer(
+  inspectionIds: string[],
+  targetOfficerName: string,
+  note?: string
+): Promise<void> {
+  const cleanName = targetOfficerName.trim();
+  if (!cleanName || inspectionIds.length === 0) return;
+  const now = Date.now();
+
+  await db.transaction('rw', [db.inspections, db.shops], async () => {
+    const records = await db.inspections.bulkGet(inspectionIds);
+    const shopIds = new Set<string>();
+    for (const ins of records) {
+      if (!ins) continue;
+      shopIds.add(ins.shopId);
+      await db.inspections.update(ins.id, {
+        taggedToFsoName: cleanName,
+        taggedAt: now,
+        tagNote: note?.trim() || ins.tagNote || 'Complaint / Follow-up claimed',
+        updatedAt: now,
+      });
+    }
+    for (const sid of shopIds) {
+      await db.shops.update(sid, {
+        taggedToFsoName: cleanName,
+        tagNote: note?.trim() || 'Tagged to active officer',
+        updatedAt: now,
+      });
+    }
+  });
+}
+
+export async function untagInspections(inspectionIds: string[]): Promise<void> {
+  if (inspectionIds.length === 0) return;
+  const now = Date.now();
+  await db.transaction('rw', [db.inspections, db.shops], async () => {
+    const records = await db.inspections.bulkGet(inspectionIds);
+    const shopIds = new Set<string>();
+    for (const ins of records) {
+      if (!ins) continue;
+      shopIds.add(ins.shopId);
+      await db.inspections.update(ins.id, {
+        taggedToFsoName: undefined,
+        taggedAt: undefined,
+        tagNote: undefined,
+        updatedAt: now,
+      });
+    }
+    for (const sid of shopIds) {
+      await db.shops.update(sid, {
+        taggedToFsoName: undefined,
+        tagNote: undefined,
+        updatedAt: now,
+      });
+    }
+  });
+}
+
+export async function tagShopToOfficer(
+  shopId: string,
+  targetOfficerName: string,
+  note?: string
+): Promise<void> {
+  const cleanName = targetOfficerName.trim();
+  if (!cleanName) return;
+  const now = Date.now();
+  await db.transaction('rw', [db.shops, db.inspections], async () => {
+    await db.shops.update(shopId, {
+      taggedToFsoName: cleanName,
+      tagNote: note?.trim() || 'Tagged to active officer',
+      updatedAt: now,
+    });
+    await db.inspections
+      .where('shopId')
+      .equals(shopId)
+      .modify({
+        taggedToFsoName: cleanName,
+        taggedAt: now,
+        tagNote: note?.trim() || 'Tagged via Shop Folder',
+        updatedAt: now,
+      });
+  });
+}
+
+export async function saveActiveRegisterOfficer(officerName: string): Promise<void> {
+  const clean = officerName.trim();
+  if (!clean) return;
+  const existing = await db.profile.get('default');
+  await db.profile.update('default', {
+    registerFsoName: clean,
+    name: existing?.name || clean,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function updateRegisterCycleStatus(
+  inspectionId: string,
+  patch: Partial<
+    Pick<
+      InspectionRecord,
+      | 'noticeOfflineDate'
+      | 'noticeOnlineDate'
+      | 'answersReceivedDate'
+      | 'replyInwardRef'
+      | 'replyReceivedFlag'
+      | 'reinspectionCompletedDate'
+      | 'followupDatesText'
+      | 'followupRecommendation'
+      | 'finalRemark'
+      | 'closedOnFoscos'
+    >
+  >
+): Promise<void> {
+  const existing = await db.inspections.get(inspectionId);
+  if (!existing) return;
+  const now = Date.now();
+  const next: InspectionRecord = {
+    ...existing,
+    ...patch,
+    reinspectionResult: patch.closedOnFoscos ? 'complied' : existing.reinspectionResult,
+    updatedAt: now,
+  };
+  const stage = computeCombinedStage(next);
+  await db.transaction('rw', [db.inspections, db.shops], async () => {
+    await db.inspections.put(next);
+    await db.shops.update(existing.shopId, {
+      noticeStatus: stageToShopNoticeStatus(stage),
+      updatedAt: now,
+    });
+  });
+}

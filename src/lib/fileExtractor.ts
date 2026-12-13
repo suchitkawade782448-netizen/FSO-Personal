@@ -1,6 +1,6 @@
-import ExcelJS from 'exceljs';
 import mammoth from 'mammoth';
 import { looksLikeLegacyMarathiAscii } from './marathiTools';
+import { parseFirmAndAddressBlock, streamParseXlsxWorkbook } from './registerParser';
 import type { DocCategory, ExtractedMeta, FboShop } from './types';
 
 function getFileExtension(fileName: string): string {
@@ -167,30 +167,18 @@ async function extractPdfText(arrayBuffer: ArrayBuffer): Promise<string> {
 }
 
 async function extractExcelText(arrayBuffer: ArrayBuffer): Promise<string> {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(arrayBuffer);
+  const sheets = await streamParseXlsxWorkbook(arrayBuffer);
   const lines: string[] = [];
 
-  workbook.eachSheet((sheet) => {
+  for (const sheet of sheets) {
     lines.push(`[Sheet: ${sheet.name}]`);
-    sheet.eachRow({ includeEmpty: false }, (row, rowIdx) => {
-      if (rowIdx > 300) return;
-      const vals = Array.isArray(row.values)
-        ? row.values
-            .slice(1)
-            .map((v) => {
-              if (v === null || v === undefined) return '';
-              if (typeof v === 'object' && 'text' in v) return String(v.text);
-              if (typeof v === 'object' && 'result' in v) return String(v.result ?? '');
-              return String(v);
-            })
-            .filter(Boolean)
-        : [];
+    for (let i = 0; i < Math.min(sheet.rows.length, 400); i++) {
+      const vals = sheet.rows[i].filter(Boolean);
       if (vals.length) lines.push(vals.join(' | '));
-    });
-  });
+    }
+  }
 
-  return lines.join('\n');
+  return lines.join('\n').slice(0, 60000);
 }
 
 export function extractReadableBinaryStrings(arrayBuffer: ArrayBuffer): string {
@@ -518,21 +506,10 @@ export async function parseShopsFromSpreadsheet(file: File): Promise<ParsedShopI
     rows = parseCsvRows(text);
   } else if (ext === 'xlsx') {
     const buf = await file.arrayBuffer();
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(buf);
-    const sheet = workbook.worksheets[0];
-    if (sheet) {
-      sheet.eachRow({ includeEmpty: false }, (row) => {
-        const vals = Array.isArray(row.values)
-          ? row.values.slice(1).map((v) => {
-              if (v === null || v === undefined) return '';
-              if (typeof v === 'object' && 'text' in v) return String(v.text).trim();
-              if (typeof v === 'object' && 'result' in v) return String(v.result ?? '').trim();
-              return String(v).trim();
-            })
-          : [];
-        if (vals.some(Boolean)) rows.push(vals);
-      });
+    const sheets = await streamParseXlsxWorkbook(buf);
+    const primary = sheets.find((s) => s.rows.length >= 2) || sheets[0];
+    if (primary) {
+      rows = primary.rows;
     }
   } else {
     throw new Error('Please upload an .xlsx or .csv shop list file exported from FoSCoS.');
@@ -541,7 +518,7 @@ export async function parseShopsFromSpreadsheet(file: File): Promise<ParsedShopI
   if (rows.length < 2) return [];
 
   const header = rows[0];
-  const iName = findColumnIndex(header, ['shop name', 'fbo name', 'company name', 'business name', 'premises name', 'firm name', 'name']);
+  const iName = findColumnIndex(header, ['firm name and address', 'shop name', 'fbo name', 'company name', 'business name', 'premises name', 'firm name', 'name']);
   const iLic = findColumnIndex(header, ['fssai', 'license no', 'licence no', 'registration no', 'reg no', 'license']);
   const iOwner = findColumnIndex(header, ['owner', 'proprietor', 'contact person', 'partner']);
   const iPhone = findColumnIndex(header, ['phone', 'mobile', 'contact no', 'tel']);
@@ -552,15 +529,17 @@ export async function parseShopsFromSpreadsheet(file: File): Promise<ParsedShopI
   const parsed: ParsedShopImportRow[] = [];
   for (let r = 1; r < rows.length; r++) {
     const cols = rows[r];
-    const shopName = (iName >= 0 ? cols[iName] : cols[0]) || '';
-    if (!shopName.trim()) continue;
+    const rawName = (iName >= 0 ? cols[iName] : cols[0]) || '';
+    if (!rawName.trim()) continue;
+    const isCombinedBlock = iName >= 0 && (header[iName] || '').toLowerCase().includes('address');
+    const block = isCombinedBlock ? parseFirmAndAddressBlock(rawName) : null;
     parsed.push({
-      shopName: shopName.trim(),
+      shopName: block ? block.shopName : rawName.trim(),
       fssaiNo: ((iLic >= 0 ? cols[iLic] : '') || '').replace(/\s+/g, ''),
-      ownerName: ((iOwner >= 0 ? cols[iOwner] : '') || '').trim(),
+      ownerName: ((iOwner >= 0 ? cols[iOwner] : '') || block?.ownerName || '').trim(),
       phone: ((iPhone >= 0 ? cols[iPhone] : '') || '').trim(),
-      address: ((iAddr >= 0 ? cols[iAddr] : '') || '').trim(),
-      wardArea: ((iWard >= 0 ? cols[iWard] : '') || '').trim(),
+      address: ((iAddr >= 0 && iAddr !== iName ? cols[iAddr] : '') || block?.address || '').trim(),
+      wardArea: ((iWard >= 0 ? cols[iWard] : '') || block?.wardArea || '').trim(),
       category: ((iCat >= 0 ? cols[iCat] : '') || 'General').trim(),
     });
   }

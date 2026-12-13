@@ -39,6 +39,17 @@ export class FsoAssistantDB extends Dexie {
       cases: 'id, shopId, sampleId, caseType, nextHearingDate, status, createdAt, updatedAt',
       templates: 'id, templateType, createdAt, updatedAt',
     });
+
+    this.version(3).stores({
+      profile: 'id',
+      shops: 'id, shopName, fssaiNo, wardArea, noticeStatus, assignedFsoName, taggedToFsoName, createdAt, updatedAt',
+      files: 'id, shopId, linkedEntityType, linkedEntityId, docCategory, fileName, createdAt',
+      inspections:
+        'id, shopId, visitDate, outcome, source, assignedFsoName, taggedToFsoName, closedOnFoscos, noticeDueDate, reinspectionDueDate, createdAt, updatedAt',
+      samples: 'id, shopId, sampleCode, sampleType, status, sampleDate, labReportDueDate, sec77LimitDate, createdAt, updatedAt',
+      cases: 'id, shopId, sampleId, caseType, nextHearingDate, status, createdAt, updatedAt',
+      templates: 'id, templateType, createdAt, updatedAt',
+    });
   }
 }
 

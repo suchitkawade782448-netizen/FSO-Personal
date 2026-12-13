@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import Docxtemplater from 'docxtemplater';
 import PizZip from 'pizzip';
@@ -23,6 +23,13 @@ import {
 } from '@/lib/fileExtractor';
 import { createInitialWorkspaceDrafts } from '@/context/WorkspaceContext';
 import { getDriveServerSnapshot } from '@/lib/googleDriveSync';
+import {
+  parseFirmAndAddressBlock,
+  parseImprovementRegisterFile,
+  parseImprovementRegisterWorksheets,
+  parseRegisterDateCell,
+} from '@/lib/registerParser';
+import { computeCombinedStage, isRecordForOfficer } from '@/lib/registerSync';
 import {
   convertRomanTextToMarathi,
   convertWordBeforeCursor,
@@ -419,4 +426,136 @@ describe('marathiTools phonetic typing, search normalization & legacy detection'
     expect(looksLikeLegacyMarathiAscii('izfr, fnukad 12/12/2026 egksn; vUu व औषध')).toBe(true);
     expect(isExtractedPdfTextGarbled('izfr, fnukad 12/12/2026 egksn; vUu व औषध')).toBe(true);
   });
+});
+
+describe('registerParser & officer tagging workflow', () => {
+  it('parses dual dates, typo years, inward numbers, yes/no flags, and Firm+Address blocks', () => {
+    const dual = parseRegisterDateCell('16.04.2026 (04.05.2026)');
+    expect(dual.primaryIso).toBe('2026-04-16');
+    expect(dual.secondaryIso).toBe('2026-05-04');
+    expect(dual.isYes).toBe(true);
+
+    const multi = parseRegisterDateCell('13.07.2026              12.08.2026');
+    expect(multi.allIsos).toEqual(['2026-07-13', '2026-08-12']);
+
+    const typo = parseRegisterDateCell('10.06.206 (10.06.2026)');
+    expect(typo.allIsos).toEqual(['2026-06-10']);
+    expect(typo.warning).toContain('206');
+
+    const inward = parseRegisterDateCell('89');
+    expect(inward.inwardOrFlag).toBe('89');
+    expect(inward.isYes).toBe(true);
+    expect(inward.primaryIso).toBeUndefined();
+
+    const noVal = parseRegisterDateCell('no');
+    expect(noVal.isNoOrNa).toBe(true);
+    expect(noVal.isYes).toBe(false);
+
+    const firm = parseFirmAndAddressBlock(
+      'M/S PANCHVATI BAKERY, MR MOHAMMAD IZHAR SHAIKH\r\nFNMA-169, SION KOLIWADA, Greater Mumbai Ward-F/N, Mumbai 400022'
+    );
+    expect(firm.shopName).toBe('M/S PANCHVATI BAKERY');
+    expect(firm.ownerName).toContain('MOHAMMAD IZHAR');
+    expect(firm.wardArea).toBe('Ward-F/N');
+  });
+
+  it('classifies all 5 register stages and filters alerts by officer + claimed tags', () => {
+    const parsed = parseImprovementRegisterWorksheets([
+      {
+        name: 'Sheet2',
+        rows: [
+          [
+            'Sr. No',
+            'FSO Name',
+            'Inspection Date',
+            'Firm Name and Address',
+            'Licence No.',
+            'Improvement notice Date offline',
+            'improvement Notic online upload date',
+            'Reply Submitted by FBO Date',
+            'Followup Inspection Date',
+            'Reccommndation after Followup inspection',
+            'Hearing Date IF any',
+            'Hearing Order',
+            'Post Inspection after if any',
+            'Reccommndation',
+            'Suspention',
+            'Appel',
+            'Remark',
+            'Closed on Foscos',
+          ],
+          ['1', 'A.S.Jadhav', '02.04.2026', 'Alpha Bakery\nWard-F/N', '11517003000230', '06.04.2026', '08.04.2026', '89', '', '', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', '', ''],
+          ['2', 'H.A.Yeole', '05.04.2026', 'Beta Foods\nWard-F/S', '11518003000150', '06.04.2026', '08.04.2026', 'yes', '10.05.2026', 'Improvement done', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'Closed', 'Yes'],
+        ],
+      },
+    ]);
+
+    expect(parsed).not.toBeNull();
+    expect(parsed!.rows).toHaveLength(2);
+    expect(parsed!.rows[0].stage).toBe('reply_received_reinspection_due');
+    expect(parsed!.rows[0].replyInwardRef).toBe('89');
+    expect(parsed!.rows[1].stage).toBe('completed_closed');
+
+    // Officer tagging & alert filtering
+    const otherFsoInspection = {
+      id: 'ins_other',
+      shopId: 'shop_1',
+      visitType: 'routine' as const,
+      visitDate: '2026-04-02',
+      notes: '',
+      defects: [],
+      outcome: 'notice_sec32' as const,
+      source: 'excel_register' as const,
+      assignedFsoName: 'A.S.Jadhav',
+      replyInwardRef: '89',
+      replyReceivedFlag: true,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const closedInspection = {
+      ...otherFsoInspection,
+      id: 'ins_closed',
+      assignedFsoName: 'H.A.Yeole',
+      closedOnFoscos: true,
+    };
+
+    expect(computeCombinedStage(otherFsoInspection)).toBe('reply_received_reinspection_due');
+    expect(computeCombinedStage(closedInspection)).toBe('completed_closed');
+    expect(isRecordForOfficer(otherFsoInspection, 'H.A.Yeole')).toBe(false);
+
+    const taggedToHer = { ...otherFsoInspection, taggedToFsoName: 'H.A.Yeole' };
+    expect(isRecordForOfficer(taggedToHer, 'H.A.Yeole')).toBe(true);
+
+    const alertsForHer = collectDueAlertsForNotification({
+      shops: [{ ...SAMPLE_SHOPS[0], id: 'shop_1', shopName: 'Alpha Bakery' }],
+      inspections: [taggedToHer, closedInspection],
+      samples: [],
+      cases: [],
+      activeOfficerName: 'H.A.Yeole',
+      referenceDateIso: '2026-05-01',
+    });
+
+    expect(alertsForHer).toHaveLength(1);
+    expect(alertsForHer[0].title).toContain('[Tagged from A.S.Jadhav]');
+    expect(alertsForHer[0].title).toContain('Ref #89');
+  });
+
+  it('streams and parses real 51MB Zone 03 Improvement Register Excel without OOM when present', async () => {
+    const samplePath = 'c:/Users/User/Downloads/6 - Improvement Register zone 03 2026-27.xlsx';
+    if (!existsSync(samplePath)) return;
+
+    const raw = readFileSync(samplePath);
+    const arrayBuf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+    const parsed = await parseImprovementRegisterFile(arrayBuf);
+
+    expect(parsed).not.toBeNull();
+    expect(parsed!.sheetName).toBe('Sheet2');
+    expect(parsed!.rows).toHaveLength(306);
+    expect(parsed!.detectedFsoNames).toEqual(['A.S.Jadhav', 'H.A.Yeole', 'P.P.Patil']);
+    expect(parsed!.stageCounts.completed_closed).toBe(22);
+    expect(parsed!.stageCounts.followup_done_pending_close).toBe(58);
+    expect(parsed!.stageCounts.reply_received_reinspection_due).toBe(77);
+    expect(parsed!.stageCounts.notice_issued_waiting_reply).toBe(139);
+    expect(parsed!.stageCounts.notice_pending).toBe(10);
+  }, 20000);
 });

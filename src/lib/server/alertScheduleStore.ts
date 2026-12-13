@@ -5,7 +5,16 @@ import path from 'node:path';
 export interface MaskedAlertScheduleItem {
   id: string;
   shopLabel: string;
-  kind: 'reinspection' | 'notice_overdue' | 'sample_dispatch' | 'sample_lab' | 'sample_rfl' | 'sec77_bar' | 'case_hearing';
+  kind:
+    | 'reinspection'
+    | 'notice_overdue'
+    | 'foscos_close'
+    | 'notice_pending'
+    | 'sample_dispatch'
+    | 'sample_lab'
+    | 'sample_rfl'
+    | 'sec77_bar'
+    | 'case_hearing';
   title: string;
   dueDate: string; // YYYY-MM-DD
   urgency: 'urgent' | 'upcoming';

@@ -32,6 +32,7 @@ interface MobileAlertsModalProps {
   inspections: InspectionRecord[];
   samples: SampleRecord[];
   cases: LegalCaseRecord[];
+  activeOfficerName?: string;
   onClose: () => void;
 }
 
@@ -47,6 +48,7 @@ export default function MobileAlertsModal({
   inspections,
   samples,
   cases,
+  activeOfficerName,
   onClose,
 }: MobileAlertsModalProps) {
   const prefs = useSyncExternalStore(
@@ -67,8 +69,10 @@ export default function MobileAlertsModal({
         inspections,
         samples,
         cases,
+        activeOfficerName,
+        includeAllOfficers: prefs.includeAllZoneAlerts,
       }),
-    [shops, inspections, samples, cases]
+    [shops, inspections, samples, cases, activeOfficerName, prefs.includeAllZoneAlerts]
   );
 
   const urgentCount = useMemo(
@@ -370,6 +374,23 @@ export default function MobileAlertsModal({
               Auto-send once daily on app open
             </label>
           </div>
+
+          {activeOfficerName && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-ink-secondary">
+              <span>
+                Officer Filter: <strong className="text-ink">{activeOfficerName}</strong> (own + tagged cases)
+              </span>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer text-ink-muted hover:text-ink">
+                <input
+                  type="checkbox"
+                  checked={Boolean(prefs.includeAllZoneAlerts)}
+                  onChange={(e) => updateMobileNotifyPrefs({ includeAllZoneAlerts: e.target.checked })}
+                  className="accent-brand"
+                />
+                Include other Zone FSOs too
+              </label>
+            </div>
+          )}
 
           {showBotConfig && (
             <div className="p-3 rounded-xl bg-surface-muted border border-line-subtle space-y-2 text-xs">

@@ -1,0 +1,200 @@
+'use client';
+
+import React, { useState } from 'react';
+import { AlertTriangle, CheckCircle2, FileSpreadsheet, UserCheck, X } from 'lucide-react';
+import type { ParsedImprovementRegisterResult } from '@/lib/registerParser';
+import { importImprovementRegisterToDb, type RegisterImportSummary } from '@/lib/registerSync';
+
+interface RegisterImportModalProps {
+  parsed: ParsedImprovementRegisterResult;
+  fileName: string;
+  initialOfficerName?: string;
+  onClose: () => void;
+  onImported: (summary: RegisterImportSummary) => void;
+}
+
+export default function RegisterImportModal({
+  parsed,
+  fileName,
+  initialOfficerName,
+  onClose,
+  onImported,
+}: RegisterImportModalProps) {
+  const [selectedOfficer, setSelectedOfficer] = useState(
+    initialOfficerName && parsed.detectedFsoNames.includes(initialOfficerName)
+      ? initialOfficerName
+      : parsed.detectedFsoNames[0] || initialOfficerName || ''
+  );
+  const [customOfficer, setCustomOfficer] = useState('');
+  const [useCustom, setUseCustom] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const effectiveOfficer = (useCustom ? customOfficer : selectedOfficer).trim();
+  const dataQualityCount = parsed.rows.filter((r) => r.dataQualityNotes.length > 0).length;
+  const openCount = parsed.rows.length - parsed.stageCounts.completed_closed;
+
+  async function handleConfirmImport() {
+    if (!effectiveOfficer) {
+      setError('Please pick or enter your FSO name so your cases & Telegram alerts filter properly.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const summary = await importImprovementRegisterToDb(parsed, effectiveOfficer);
+      onImported(summary);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save register records.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="w-full sm:max-w-xl bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3.5 max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain shadow-2xl">
+        <div className="flex items-start justify-between gap-2 border-b border-line-subtle pb-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 rounded-xl bg-brand-soft text-brand shrink-0">
+              <FileSpreadsheet className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-ink truncate">
+                Zone Improvement Register Detected
+              </h3>
+              <p className="text-[11px] text-ink-muted truncate">
+                {fileName} · Sheet &ldquo;{parsed.sheetName}&rdquo; ({parsed.rows.length} rows)
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Register Import"
+            className="p-1.5 rounded-lg text-ink-muted hover:text-ink cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Summary Scorecard */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+          <div className="p-2.5 rounded-xl bg-surface-muted border border-line-subtle">
+            <div className="text-[10px] text-ink-muted">Total Rows</div>
+            <div className="text-base font-bold text-ink">{parsed.rows.length}</div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-warning-bg border border-warning-border text-warning-ink">
+            <div className="text-[10px]">Pending / Open</div>
+            <div className="text-base font-bold">{openCount}</div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-success-bg border border-success-border text-success-ink col-span-2 sm:col-span-1">
+            <div className="text-[10px]">Closed on FoSCoS</div>
+            <div className="text-base font-bold">{parsed.stageCounts.completed_closed}</div>
+          </div>
+        </div>
+
+        {/* 5-Stage Breakdown */}
+        <div className="p-3 rounded-xl bg-surface-muted/70 border border-line-subtle space-y-1.5 text-[11px]">
+          <div className="font-semibold text-ink">Stage Breakdown Found in Excel:</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-ink-secondary">
+            <span>• Reply Received (Re-Inspect Due): <strong className="text-ink">{parsed.stageCounts.reply_received_reinspection_due}</strong></span>
+            <span>• Follow-Up Done (Close on FoSCoS): <strong className="text-ink">{parsed.stageCounts.followup_done_pending_close}</strong></span>
+            <span>• Notice Issued (Waiting Reply): <strong className="text-ink">{parsed.stageCounts.notice_issued_waiting_reply}</strong></span>
+            <span>• Notice Not Issued Yet: <strong className="text-ink">{parsed.stageCounts.notice_pending}</strong></span>
+          </div>
+          {parsed.skippedDuplicateSheets.length > 0 && (
+            <div className="text-[10px] text-ink-muted pt-1">
+              Ignored duplicate scratch sheet(s): {parsed.skippedDuplicateSheets.join(', ')}
+            </div>
+          )}
+          {dataQualityCount > 0 && (
+            <div className="flex items-center gap-1.5 text-[10px] text-warning-ink pt-0.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>{dataQualityCount} row(s) have Inward Ref numbers or date typos — safely preserved &amp; flagged for review.</span>
+            </div>
+          )}
+        </div>
+
+        {/* Step 1: Pick Her Officer Name */}
+        <div className="space-y-2 text-xs">
+          <div className="flex items-center gap-1.5 font-bold text-ink">
+            <UserCheck className="w-4 h-4 text-brand" />
+            <span>Step 1: Pick Your FSO Name (from this Excel)</span>
+          </div>
+          <p className="text-[11px] text-ink-muted">
+            Your dashboard, Telegram alerts, and default report will focus on your name — plus any other FSO complaints you tag to your name later.
+          </p>
+
+          <div className="flex flex-wrap gap-1.5">
+            {parsed.detectedFsoNames.map((fso) => {
+              const active = !useCustom && selectedOfficer === fso;
+              return (
+                <button
+                  key={fso}
+                  type="button"
+                  onClick={() => {
+                    setUseCustom(false);
+                    setSelectedOfficer(fso);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-brand text-brand-fg border-brand shadow-xs'
+                      : 'bg-surface-muted text-ink border-line-subtle hover:border-brand'
+                  }`}
+                >
+                  {fso} ({parsed.fsoCounts[fso] || 0})
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setUseCustom(true)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                useCustom
+                  ? 'bg-brand text-brand-fg border-brand shadow-xs'
+                  : 'bg-surface-muted text-ink-secondary border-line-subtle hover:border-brand'
+              }`}
+            >
+              + Other / My Name
+            </button>
+          </div>
+
+          {useCustom && (
+            <input
+              type="text"
+              value={customOfficer}
+              onChange={(e) => setCustomOfficer(e.target.value)}
+              placeholder="Type your exact FSO name (e.g. S.R.Kulkarni)"
+              className="w-full px-3 py-2 rounded-xl border border-line bg-surface-muted text-ink text-xs focus:outline-none focus:border-brand"
+            />
+          )}
+        </div>
+
+        {error && (
+          <div className="p-2.5 rounded-xl bg-danger-bg border border-danger-border text-danger-ink text-xs">
+            {error}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-line-subtle">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-line text-ink-secondary cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleConfirmImport}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-brand text-brand-fg hover:bg-brand-hover disabled:opacity-50 cursor-pointer"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            {busy ? 'Importing & Merging...' : `Import ${parsed.rows.length} Rows as ${effectiveOfficer || 'FSO'}`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
