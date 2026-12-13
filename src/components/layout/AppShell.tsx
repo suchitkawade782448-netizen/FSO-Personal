@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } fro
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronsLeft, ChevronsRight, X } from 'lucide-react';
+import { ChevronsLeft, ChevronsRight, LayoutGrid, X } from 'lucide-react';
 import MobileAlertsModal from '@/components/field/MobileAlertsModal';
 import { NAV_ITEMS } from '@/config/navigation';
 import { getThemeSnapshot, setAppTheme, subscribeTheme } from '@/config/theme';
@@ -82,6 +82,8 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   const [newPinInput, setNewPinInput] = useState('');
   const [hasPinConfigured, setHasPinConfigured] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileDrawerPath, setMobileDrawerPath] = useState<string | null>(null);
+  const mobileDrawerOpen = mobileDrawerPath === pathname;
 
   const profile = useLiveQuery(() => db.profile.get('default'), []);
   const shops = useLiveQuery(() => db.shops.toArray(), [], []);
@@ -265,6 +267,9 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           isOnline={isOnline}
           theme={theme === 'dark' ? 'dark' : 'light'}
           pinEnabled={pinEnabled}
+          mobileDrawerOpen={mobileDrawerOpen}
+          onOpenMobileDrawer={() => setMobileDrawerPath(pathname)}
+          onCloseMobileDrawer={() => setMobileDrawerPath(null)}
           onToggleTheme={toggleTheme}
           onLockNow={handleLockNow}
           onOpenProfile={openProfileModal}
@@ -392,6 +397,77 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           </div>
         </main>
       </div>
+
+      {/* 1-Tap Mobile Bottom Tab Bar (< lg) */}
+      <nav
+        aria-label="Mobile Bottom Navigation"
+        className="no-print lg:hidden shrink-0 sticky bottom-0 z-30 bg-header/95 backdrop-blur-md border-t border-line-subtle shadow-[0_-4px_16px_rgba(0,0,0,0.06)] px-1.5 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))]"
+      >
+        <div className="grid grid-cols-5 gap-1 max-w-lg mx-auto">
+          {(['/', '/fbos', '/documents', '/reports'] as const).map((href) => {
+            const item = NAV_ITEMS.find((n) => n.href === href);
+            if (!item) return null;
+            const Icon = item.icon;
+            const active = item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
+            const stage = guidance.stages.find((s) => s.href === item.href);
+            const showInboxBadge = item.href === '/' && inboxCount > 0;
+            const dotCls =
+              stage?.state === 'needs_attention'
+                ? 'bg-amber-400'
+                : stage?.state === 'in_progress'
+                  ? 'bg-brand'
+                  : stage?.state === 'completed'
+                    ? 'bg-success-solid'
+                    : '';
+
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] font-semibold transition-colors ${
+                  active
+                    ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                    : 'text-ink-secondary hover:text-ink hover:bg-surface-muted'
+                }`}
+              >
+                <div className="relative">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  {showInboxBadge ? (
+                    <span className="absolute -top-1.5 -right-2.5 px-1 min-w-[14px] h-[14px] rounded-full text-[9px] font-bold bg-amber-400 text-slate-950 flex items-center justify-center">
+                      {inboxCount > 9 ? '9+' : inboxCount}
+                    </span>
+                  ) : !active && dotCls ? (
+                    <span aria-hidden="true" className={`absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full ${dotCls}`} />
+                  ) : null}
+                </div>
+                <span className="truncate max-w-full">{item.mobileLabel}</span>
+              </Link>
+            );
+          })}
+
+          {(() => {
+            const inMoreRoute =
+              pathname.startsWith('/samples') ||
+              pathname.startsWith('/cases') ||
+              pathname.startsWith('/agent');
+            return (
+              <button
+                type="button"
+                onClick={() => setMobileDrawerPath(pathname)}
+                aria-label="Open More Tabs"
+                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] font-semibold transition-colors cursor-pointer ${
+                  inMoreRoute
+                    ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                    : 'text-ink-secondary hover:text-ink hover:bg-surface-muted'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4 shrink-0" />
+                <span>More</span>
+              </button>
+            );
+          })()}
+        </div>
+      </nav>
 
       {/* Global Mobile Push & Telegram Alerts Modal (Accessible from Header Bell) */}
       {alertsModalOpen && (

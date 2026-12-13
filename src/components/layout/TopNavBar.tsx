@@ -28,6 +28,9 @@ interface TopNavBarProps {
   isOnline: boolean;
   theme: 'light' | 'dark';
   pinEnabled: boolean;
+  mobileDrawerOpen?: boolean;
+  onOpenMobileDrawer?: () => void;
+  onCloseMobileDrawer?: () => void;
   onToggleTheme: () => void;
   onLockNow: () => void;
   onOpenProfile: () => void;
@@ -57,22 +60,38 @@ export default function TopNavBar({
   isOnline,
   theme,
   pinEnabled,
+  mobileDrawerOpen: controlledDrawerOpen,
+  onOpenMobileDrawer,
+  onCloseMobileDrawer,
   onToggleTheme,
   onLockNow,
   onOpenProfile,
   onOpenAlerts,
 }: TopNavBarProps) {
   const [drawerOpenPath, setDrawerOpenPath] = useState<string | null>(null);
-  const mobileDrawerOpen = drawerOpenPath === pathname;
+  const mobileDrawerOpen =
+    controlledDrawerOpen !== undefined ? controlledDrawerOpen : drawerOpenPath === pathname;
+
+  const openDrawer = () => {
+    if (onOpenMobileDrawer) onOpenMobileDrawer();
+    else setDrawerOpenPath(pathname);
+  };
+  const closeDrawer = () => {
+    if (onCloseMobileDrawer) onCloseMobileDrawer();
+    else setDrawerOpenPath(null);
+  };
 
   useEffect(() => {
     if (!mobileDrawerOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDrawerOpenPath(null);
+      if (e.key === 'Escape') {
+        if (onCloseMobileDrawer) onCloseMobileDrawer();
+        else setDrawerOpenPath(null);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobileDrawerOpen]);
+  }, [mobileDrawerOpen, onCloseMobileDrawer]);
 
   const stageByHref = new Map(guidance.stages.map((s) => [s.href, s]));
 
@@ -86,7 +105,7 @@ export default function TopNavBar({
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
-            onClick={() => setDrawerOpenPath(pathname)}
+            onClick={openDrawer}
             aria-label="Open Navigation Menu"
             title="Open Navigation Menu"
             className="lg:hidden p-1.5 rounded-lg bg-surface-muted text-ink border border-line hover:opacity-85 active:scale-95 transition-transform cursor-pointer shrink-0"
@@ -197,7 +216,7 @@ export default function TopNavBar({
           <div
             className="fixed inset-0 z-50 lg:hidden flex bg-overlay backdrop-blur-xs"
             onClick={(e) => {
-              if (e.target === e.currentTarget) setDrawerOpenPath(null);
+              if (e.target === e.currentTarget) closeDrawer();
             }}
           >
             <aside
@@ -223,7 +242,7 @@ export default function TopNavBar({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setDrawerOpenPath(null)}
+                  onClick={closeDrawer}
                   aria-label="Close Navigation Menu"
                   className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-muted cursor-pointer shrink-0"
                 >
@@ -242,7 +261,7 @@ export default function TopNavBar({
                     <Link
                       key={item.href}
                       href={item.href}
-                      onClick={() => setDrawerOpenPath(null)}
+                      onClick={closeDrawer}
                       className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
                         active
                           ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
@@ -288,7 +307,7 @@ export default function TopNavBar({
                 <button
                   type="button"
                   onClick={() => {
-                    setDrawerOpenPath(null);
+                    closeDrawer();
                     onOpenAlerts();
                   }}
                   className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-surface-muted text-ink border border-line-subtle cursor-pointer"
@@ -299,7 +318,7 @@ export default function TopNavBar({
                 <button
                   type="button"
                   onClick={() => {
-                    setDrawerOpenPath(null);
+                    closeDrawer();
                     onOpenProfile();
                   }}
                   className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-surface-muted text-ink border border-line-subtle cursor-pointer"
