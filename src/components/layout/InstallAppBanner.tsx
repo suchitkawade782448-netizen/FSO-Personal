@@ -114,10 +114,12 @@ export default function InstallAppTrigger({
         <button
           type="button"
           onClick={handleInstallClick}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-muted text-ink-secondary border border-line-subtle hover:border-line hover:text-ink transition-colors cursor-pointer"
+          title="Install FSO App on Mobile"
+          className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-muted text-ink-secondary border border-line-subtle hover:border-line hover:text-ink transition-colors cursor-pointer"
         >
           <Smartphone className="w-3 h-3 shrink-0" />
-          <span>Install App</span>
+          <span className="hidden sm:inline lg:hidden xl:inline">Install App</span>
+          <span className="sm:hidden">App</span>
         </button>
       )}
 
@@ -130,7 +132,7 @@ export default function InstallAppTrigger({
               if (e.target === e.currentTarget) setModalOpen(false);
             }}
           >
-            <div className="w-full sm:max-w-md bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3.5 shadow-xl">
+            <div className="w-full sm:max-w-md bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3.5 shadow-xl max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain">
               <div className="flex items-center justify-between border-b border-line-subtle pb-2.5">
                 <div className="flex items-center gap-2">
                   <div className="h-8 w-8 rounded-xl bg-brand-soft text-brand-ink flex items-center justify-center">

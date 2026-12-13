@@ -961,7 +961,7 @@ function ReportsAndBackupInner() {
         <div className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
           <form
             onSubmit={handleSubmitBackupPassword}
-            className="w-full sm:max-w-sm bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3"
+            className="w-full sm:max-w-sm bg-surface rounded-t-2xl sm:rounded-2xl border border-line p-4 sm:p-5 space-y-3 max-h-[90dvh] overflow-y-auto pane-scroll overscroll-contain"
           >
             <div className="flex items-center justify-between border-b border-line-subtle pb-2">
               <div className="flex items-center gap-2">

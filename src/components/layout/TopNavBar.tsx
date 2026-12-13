@@ -104,17 +104,17 @@ export default function TopNavBar({
       {/* Primary Top Row: Brand + Desktop Horizontal Nav + Utilities */}
       <div className="flex items-center justify-between gap-2 min-w-0">
         {/* Left: Compact App Brand */}
-        <Link href="/" className="flex items-center gap-2 min-w-0 group shrink">
+        <Link href="/" className="flex items-center gap-2 min-w-0 shrink sm:shrink-0 group">
           <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-brand to-brand-accent text-brand-fg font-bold text-sm shadow-xs group-hover:scale-105 transition-transform shrink-0">
             F
           </span>
           <div className="min-w-0 leading-tight">
             <div className="flex items-center gap-1.5">
-              <span className="text-xs sm:text-sm font-bold text-ink truncate max-w-[130px] sm:max-w-[175px]">
+              <span className="text-xs sm:text-sm font-bold text-ink truncate max-w-[125px] sm:max-w-[160px]">
                 {profile?.name ? `${profile.name} · FSO` : 'FSO Assistant'}
               </span>
             </div>
-            <div className="hidden sm:block text-[10px] text-ink-muted truncate max-w-[165px]">
+            <div className="hidden sm:block text-[10px] text-ink-muted truncate max-w-[160px]">
               {profile?.talukaWard || profile?.district || 'Maharashtra FDA · Offline PWA'}
             </div>
           </div>
@@ -150,7 +150,7 @@ export default function TopNavBar({
                     itemRefs.current[item.href] = el;
                   }}
                   title={`${item.label}${stage ? ` (${stage.statusDetail})` : ''} — ${item.hint}`}
-                  className={`relative z-10 inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
+                  className={`relative z-10 inline-flex items-center gap-1.5 px-2 xl:px-2.5 2xl:px-3 py-1.5 rounded-xl text-[11px] 2xl:text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
                     active ? 'text-brand-fg' : 'text-ink-secondary hover:text-ink'
                   }`}
                 >

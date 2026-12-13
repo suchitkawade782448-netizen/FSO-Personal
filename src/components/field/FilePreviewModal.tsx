@@ -146,7 +146,7 @@ export default function FilePreviewModal({
             <select
               value={assignedShopId}
               onChange={(e) => handleAssignShop(e.target.value)}
-              className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg border border-line bg-surface text-ink"
+              className="w-full sm:w-auto sm:flex-1 sm:min-w-[180px] px-2.5 py-1.5 rounded-lg border border-line bg-surface text-ink"
             >
               <option value="">Unfiled Inbox (Not linked to a shop)</option>
               {shops.map((s) => (
@@ -159,7 +159,7 @@ export default function FilePreviewModal({
               value={docCategory}
               onChange={(e) => handleCategoryChange(e.target.value as DocCategory)}
               aria-label="Document Type"
-              className="min-w-[190px] max-w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface text-ink"
+              className="w-full sm:w-auto sm:min-w-[190px] max-w-full px-2.5 py-1.5 rounded-lg border border-line bg-surface text-ink"
             >
               {DOC_CATEGORY_OPTIONS.map((opt) => (
                 <option key={opt.id} value={opt.id}>
