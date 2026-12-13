@@ -76,8 +76,8 @@ export function buildOfficialRegisterPreviewRows(params: {
   });
 
   const sorted = [...scoped].sort((a, b) => {
-    const srA = parseInt(a.registerSrNo || '', 10);
-    const srB = parseInt(b.registerSrNo || '', 10);
+    const srA = parseInt((a.registerSrNo || '').trim(), 10);
+    const srB = parseInt((b.registerSrNo || '').trim(), 10);
     if (Number.isFinite(srA) && Number.isFinite(srB) && srA !== srB) return srA - srB;
     return a.visitDate.localeCompare(b.visitDate);
   });
@@ -118,7 +118,7 @@ export function buildOfficialRegisterPreviewRows(params: {
     const hdate = ins.hearingDate ? formatDotDate(ins.hearingDate) : raw.rawHearingDate || '';
     const isClosed = Boolean(ins.closedOnFoscos || ins.outcome === 'clean');
 
-    const sr = ins.registerSrNo || String(mapped.length + 1);
+    const sr = String(mapped.length + 1);
     const cells: OfficialRegisterExportRow['cells'] = [
       sr,
       effFso,
@@ -710,7 +710,7 @@ export async function buildCombinedRegisterWorkbookBlob(
     const isClosed = Boolean(ins.closedOnFoscos || ins.outcome === 'clean');
 
     s4.addRow({
-      sr: ins.registerSrNo || String(idx + 1),
+      sr: String(idx + 1),
       fso: item.effFso,
       idate: formatDotDate(ins.visitDate),
       firm: firmText,
@@ -782,9 +782,10 @@ export async function buildExactFormatCombinedRegisterBlob(params: {
   }));
   styleHeaderRow(ws.getRow(1));
 
-  for (const r of params.rows) {
-    ws.addRow([...r.cells, ...(r.customCells || [])]);
-  }
+  params.rows.forEach((r, idx) => {
+    const rowCells = [String(idx + 1), ...r.cells.slice(1)];
+    ws.addRow([...rowCells, ...(r.customCells || [])]);
+  });
   applyThinBorders(ws);
   ws.views = [{ state: 'frozen', ySplit: 1 }];
 

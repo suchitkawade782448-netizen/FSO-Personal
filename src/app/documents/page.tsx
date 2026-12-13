@@ -375,7 +375,7 @@ function DocumentsStudioInner() {
   return (
     <div className="space-y-3 lg:space-y-0 lg:h-full lg:grid lg:grid-cols-12 lg:gap-4 lg:min-h-0">
       {/* Sticky Mobile Bar for Steps + Live A4 Toggle (< lg) */}
-      <div className="no-print lg:hidden sticky top-[49px] z-20 -mx-1 px-1 py-1 bg-canvas/85 backdrop-blur-md">
+      <div className="no-print lg:hidden sticky top-[49px] z-20 -mx-3 px-3 py-1 h-[46px] bg-canvas/95 backdrop-blur-md">
         <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-surface border border-line-subtle shadow-xs text-[11px]">
           <div className="grid grid-cols-3 gap-1 flex-1" role="tablist" aria-label="Document Builder Steps Mobile">
             {(
@@ -424,13 +424,13 @@ function DocumentsStudioInner() {
           mobilePreviewOpen ? 'hidden lg:flex' : 'flex flex-col'
         }`}
       >
-        <div className="shrink-0 space-y-2 pb-2.5 border-b border-line-subtle sticky top-[95px] z-10 lg:static bg-surface/95 backdrop-blur-md -mx-3.5 px-3.5 pt-1 -mt-1 lg:mx-0 lg:px-0 lg:pt-0 lg:mt-0 lg:bg-transparent">
+        <div className="shrink-0 space-y-1.5 sm:space-y-2 pb-2 sm:pb-2.5 border-b border-line-subtle sticky top-[95px] z-10 lg:static bg-surface/95 backdrop-blur-md -mx-3.5 px-3.5 pt-1 -mt-1 rounded-t-2xl lg:rounded-none lg:mx-0 lg:px-0 lg:pt-0 lg:mt-0 lg:bg-transparent">
           <div>
             <div className="flex items-center gap-2">
-              <FileText className="w-5 h-5 text-brand" />
+              <FileText className="w-4 h-4 sm:w-5 sm:h-5 text-brand shrink-0" />
               <h1 className="text-sm sm:text-base font-bold text-ink">Make Notice or Form</h1>
             </div>
-            <p className="text-[11px] sm:text-xs text-ink-muted mt-0.5">
+            <p className="hidden sm:block text-xs text-ink-muted mt-0.5">
               Choose <strong>FSO Forms</strong> or <strong>FBO Documents</strong> below.
             </p>
           </div>
@@ -465,7 +465,7 @@ function DocumentsStudioInner() {
               No shop added yet — previewing with sample details. Add a shop on <strong>Shop Folders</strong> to auto-fill Shop Name &amp; FSSAI.
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-2 text-xs p-2.5 rounded-xl bg-surface-muted/60 border border-line-subtle">
+            <div className="grid grid-cols-2 gap-1.5 sm:gap-2 text-xs p-2 sm:p-2.5 rounded-xl bg-surface-muted/60 border border-line-subtle">
               <ShopPickerCombobox
                 shops={shops}
                 selectedShopId={effectiveShopId}
@@ -496,42 +496,47 @@ function DocumentsStudioInner() {
               </label>
             </div>
           )}
+
+          {studioStep === 1 && (
+            <div
+              className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-surface-muted border border-line-subtle"
+              role="tablist"
+              aria-label="Document Section"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sectionFilter === 'fso'}
+                onClick={() => setSectionFilter('fso')}
+                className={`px-2.5 py-1.5 sm:py-2 rounded-lg text-xs font-bold transition-all cursor-pointer truncate ${
+                  sectionFilter === 'fso'
+                    ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                    : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                FSO Forms ({fsoDocs.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sectionFilter === 'fbo'}
+                onClick={() => setSectionFilter('fbo')}
+                className={`px-2.5 py-1.5 sm:py-2 rounded-lg text-xs font-bold transition-all cursor-pointer truncate ${
+                  sectionFilter === 'fbo'
+                    ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
+                    : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                FBO Documents ({fboDocs.length})
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pane-scroll pr-1 p-0.5 space-y-3.5">
             <div className={studioStep === 1 ? 'space-y-3.5' : 'hidden'}>
 
                 <div className="space-y-3 text-xs">
-                  {/* Only TWO Clean Sections: FSO and FBO */}
-                  <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-surface-muted border border-line-subtle" role="tablist" aria-label="Document Section">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={sectionFilter === 'fso'}
-                      onClick={() => setSectionFilter('fso')}
-                      className={`px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        sectionFilter === 'fso'
-                          ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
-                          : 'text-ink-secondary hover:text-ink'
-                      }`}
-                    >
-                      FSO Forms ({fsoDocs.length})
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={sectionFilter === 'fbo'}
-                      onClick={() => setSectionFilter('fbo')}
-                      className={`px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        sectionFilter === 'fbo'
-                          ? 'bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs'
-                          : 'text-ink-secondary hover:text-ink'
-                      }`}
-                    >
-                      FBO Documents ({fboDocs.length})
-                    </button>
-                  </div>
-
                   {/* Section 1: FSO Notices & Official Forms */}
                   {sectionFilter === 'fso' && (
                     <div className="space-y-2">

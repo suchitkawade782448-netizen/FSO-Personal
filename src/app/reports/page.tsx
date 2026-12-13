@@ -37,6 +37,10 @@ const FilePreviewModal = dynamic(() => import('@/components/field/FilePreviewMod
 const RegisterImportModal = dynamic(() => import('@/components/field/RegisterImportModal'), {
   ssr: false,
 });
+const CombinedReportPreviewModal = dynamic(
+  () => import('@/components/field/CombinedReportPreviewModal'),
+  { ssr: false }
+);
 
 type CanonicalReportsTab = 'register' | 'mis' | 'backup' | 'guide';
 
@@ -64,6 +68,7 @@ function ReportsAndBackupInner() {
   const [visitedTabs, setVisitedTabs] = useState<CanonicalReportsTab[]>(() => [activeTab]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<StoredFile | null>(null);
+  const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [pendingRegisterImport, setPendingRegisterImport] = useState<{
     parsed: ParsedImprovementRegisterResult;
     fileName: string;
@@ -112,7 +117,7 @@ function ReportsAndBackupInner() {
   return (
     <div className="space-y-3 lg:space-y-0 lg:h-full lg:flex lg:flex-col lg:gap-3 lg:min-h-0">
       {/* Top Internal Navigation Tabs Bar (4 clean sticky tabs fitting all mobile widths) */}
-      <section className="sticky top-[49px] z-20 lg:static bg-surface/95 backdrop-blur-md -mx-3 px-2.5 sm:mx-0 lg:bg-surface lg:backdrop-blur-md no-print shrink-0 h-[46px] sm:h-auto fso-card rounded-none sm:rounded-2xl border-x-0 sm:border-x py-1 sm:p-2 flex items-center justify-between gap-2">
+      <section className="sticky top-[49px] z-20 lg:static bg-surface/95 backdrop-blur-md -mx-3 px-2.5 sm:mx-0 lg:bg-surface lg:backdrop-blur-md no-print shrink-0 min-h-[44px] sm:min-h-0 fso-card rounded-none sm:rounded-2xl border-x-0 sm:border-x py-1 sm:p-2 flex items-center justify-between gap-2">
         <div
           className="flex items-center justify-between sm:justify-start gap-0.5 sm:gap-1 p-0.5 sm:p-1 rounded-xl sm:rounded-2xl bg-surface-muted border border-line-subtle w-full sm:w-auto overflow-x-auto no-scrollbar"
           role="tablist"
@@ -130,7 +135,9 @@ function ReportsAndBackupInner() {
             }`}
           >
             <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
-            <span className="sm:hidden">Register</span>
+            <span className="sm:hidden">
+              <span className="hidden min-[400px]:inline">Zone </span>Register
+            </span>
             <span className="hidden sm:inline">Improvement Register</span>
             {inspections.length > 0 && (
               <span
@@ -230,7 +237,11 @@ function ReportsAndBackupInner() {
 
         {isMounted('mis') && (
           <div className={activeTab === 'mis' ? 'block' : 'hidden'}>
-            <MisAndChartsTab onStatusMsg={setStatusMsg} onPreviewFile={setPreviewFile} />
+            <MisAndChartsTab
+              onStatusMsg={setStatusMsg}
+              onPreviewFile={setPreviewFile}
+              onOpenRegisterModal={() => setRegisterModalOpen(true)}
+            />
           </div>
         )}
 
@@ -249,6 +260,17 @@ function ReportsAndBackupInner() {
 
       {previewFile && (
         <FilePreviewModal file={previewFile} shops={shops} onClose={() => setPreviewFile(null)} />
+      )}
+      {registerModalOpen && (
+        <CombinedReportPreviewModal
+          profile={profile}
+          shops={shops}
+          inspections={inspections}
+          files={files}
+          initialScope={profile?.registerFsoName || profile?.name ? 'my' : 'all'}
+          initialStatusFilter="all"
+          onClose={() => setRegisterModalOpen(false)}
+        />
       )}
       {pendingRegisterImport && (
         <RegisterImportModal

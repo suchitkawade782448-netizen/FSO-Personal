@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { BarChart3, Briefcase, Download, FileSpreadsheet, FileText, Printer } from 'lucide-react';
+import { BarChart3, Briefcase, ClipboardCheck, Download, FileSpreadsheet, FileText, Printer } from 'lucide-react';
 import ThemeSelect, { type ThemeSelectOption } from '@/components/ui/ThemeSelect';
 import { useFsoData } from '@/context/FsoDataContext';
 import { useWorkspaceSection } from '@/context/WorkspaceContext';
@@ -49,9 +49,11 @@ function formatMonthLabel(ym: string): string {
 export default function MisAndChartsTab({
   onStatusMsg,
   onPreviewFile,
+  onOpenRegisterModal,
 }: {
   onStatusMsg: (msg: string | null) => void;
   onPreviewFile: (file: StoredFile) => void;
+  onOpenRegisterModal?: () => void;
 }) {
   const router = useRouter();
   const { profile, shops, files, inspections, samples, cases, shopMap } = useFsoData();
@@ -157,13 +159,27 @@ export default function MisAndChartsTab({
       <div className="no-print sticky top-[95px] z-10 lg:static bg-canvas/95 backdrop-blur-md -mx-3 px-3 pt-1 pb-1.5 border-b border-line-subtle/50 lg:bg-transparent lg:backdrop-blur-none lg:mx-0 lg:px-0 lg:pt-0 lg:pb-0 lg:border-b-0">
         <section className="fso-card bg-surface rounded-2xl border border-line-subtle p-2.5 sm:p-4 space-y-2 sm:space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <FileSpreadsheet className="w-4 h-4 sm:w-5 sm:h-5 text-brand shrink-0" />
-                <h1 className="text-xs sm:text-base font-bold text-ink truncate">
-                  <span className="sm:hidden">Monthly MIS &amp; Reports</span>
-                  <span className="hidden sm:inline">Monthly MIS Excel, Charge Handover &amp; Printable PDF</span>
-                </h1>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileSpreadsheet className="w-4 h-4 sm:w-5 sm:h-5 text-brand shrink-0" />
+                  <h1 className="text-xs sm:text-base font-bold text-ink truncate">
+                    <span className="sm:hidden">Monthly MIS &amp; Reports</span>
+                    <span className="hidden sm:inline">Monthly MIS Excel, Charge Handover &amp; Printable PDF</span>
+                  </h1>
+                </div>
+                {onOpenRegisterModal && (
+                  <button
+                    type="button"
+                    disabled={inspections.length === 0}
+                    onClick={onOpenRegisterModal}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-brand-soft text-brand-ink border border-brand-border hover:opacity-90 disabled:opacity-50 cursor-pointer shrink-0 whitespace-nowrap"
+                    title="Open 18-Column Improvement Register Modal"
+                  >
+                    <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>View Register</span>
+                  </button>
+                )}
               </div>
               <p className="hidden sm:block text-xs text-ink-muted mt-0.5">
                 Exports a 4-sheet Monthly MIS Excel workbook or prints the A4 Monthly Performance Summary PDF below, alongside your live Work &amp; Evidence Charts.

@@ -313,38 +313,35 @@ export default function ImprovementRegisterPanel({
               </div>
             </div>
 
-            {/* Single Clean Aligned Button Bar on Mobile & Wrapped Toolbar on Desktop */}
-            <div className="grid grid-flow-col auto-cols-fr gap-1.5 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center">
+            {/* Clean 2x2 Action Grid on Mobile & Wrapped Toolbar on Desktop */}
+            <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center">
               <button
                 type="button"
                 onClick={() => setEditorTarget({ mode: 'new' })}
-                className="inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5 text-brand shrink-0" />
-                <span className="sm:hidden">Row</span>
-                <span className="hidden sm:inline">Add Row</span>
+                <span>Add Row</span>
               </button>
               {onTriggerUploadRegister && (
                 <button
                   type="button"
                   onClick={onTriggerUploadRegister}
-                  className="inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer whitespace-nowrap"
                 >
                   <Upload className="w-3.5 h-3.5 text-brand shrink-0" />
-                  <span className="sm:hidden">Upload</span>
-                  <span className="hidden sm:inline">Upload Excel</span>
+                  <span>Upload Excel</span>
                 </button>
               )}
               {registerExcelFiles.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setPreviewExcelFile(registerExcelFiles[0])}
-                  className="inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-surface-muted border border-line text-ink hover:border-brand cursor-pointer whitespace-nowrap"
                   title={`View/Edit ${registerExcelFiles[0].fileName}`}
                 >
                   <ExternalLink className="w-3.5 h-3.5 text-brand shrink-0" />
-                  <span className="sm:hidden">Edit ({registerExcelFiles.length})</span>
-                  <span className="hidden sm:inline">Edit Excel ({registerExcelFiles.length})</span>
+                  <span>Edit Excel ({registerExcelFiles.length})</span>
                 </button>
               )}
               <button
@@ -361,10 +358,12 @@ export default function ImprovementRegisterPanel({
                           : 'pending',
                   })
                 }
-                className="inline-flex items-center justify-center gap-1 px-2 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                className={`${
+                  registerExcelFiles.length === 0 ? 'col-span-2 sm:col-span-1' : ''
+                } inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold bg-gradient-to-r from-brand to-brand-accent text-brand-fg shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap`}
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
-                <span className="sm:hidden">Report</span>
+                <span className="sm:hidden">View Register</span>
                 <span className="hidden sm:inline">View &amp; Download Report</span>
               </button>
             </div>

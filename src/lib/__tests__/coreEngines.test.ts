@@ -697,7 +697,7 @@ describe('registerParser & officer tagging workflow', () => {
 
     expect(myRows).toHaveLength(2);
     expect(myRows[0].cells).toHaveLength(18);
-    expect(myRows[0].cells[0]).toBe('101');
+    expect(myRows[0].cells[0]).toBe('1');
     expect(myRows[0].cells[1]).toBe('S.P.Patil');
     expect(myRows[0].cells[2]).toBe('03.04.2026');
     expect(myRows[0].cells[5]).toBe('06.04.2026');
@@ -709,6 +709,7 @@ describe('registerParser & officer tagging workflow', () => {
     expect(myRows[0].cells[17]).toBe('Yes');
 
     expect(myRows[1].sourceLabel).toBe('Manual Entry');
+    expect(myRows[1].cells[0]).toBe('2');
     expect(myRows[1].cells[2]).toBe('10.12.2026');
     expect(myRows[1].cells[3]).toContain('M/s Shreeji Super Market');
     expect(myRows[1].cells[17]).toBe('');
@@ -739,13 +740,26 @@ describe('registerParser & officer tagging workflow', () => {
     const exportedRows = parsedBack[0].rows;
     expect(exportedRows).toHaveLength(4);
     expect(exportedRows[0]).toEqual([...OFFICIAL_REGISTER_HEADERS]);
-    expect(exportedRows[1][0]).toBe('101');
+    expect(exportedRows[1][0]).toBe('1');
     expect(exportedRows[1][1]).toBe('S.P.Patil');
     expect(exportedRows[1][2]).toBe('03.04.2026');
     expect(exportedRows[1][17]).toBe('Yes');
+    expect(exportedRows[2][0]).toBe('2');
     expect(exportedRows[2][2]).toBe('10.12.2026');
+    expect(exportedRows[3][0]).toBe('3');
     expect(exportedRows[3][1]).toBe('A.S.Jadhav');
     expect(exportedRows[3][6]).toBe('11.12.2026');
+
+    // Filtered pending subset or whitespace registerSrNo also renumbers sequentially 1..N
+    const pendingWithBlankSr = buildOfficialRegisterPreviewRows({
+      shops,
+      inspections: [{ ...inspections[1], registerSrNo: '   ' }, inspections[2]],
+      files: [],
+      scope: 'all',
+      statusFilter: 'pending',
+      activeOfficer: 'S.P.Patil',
+    });
+    expect(pendingWithBlankSr.map((r) => r.cells[0])).toEqual(['1', '2']);
 
     // Extra custom columns (Columns S, T...) round-trip cleanly alongside the 18 official columns
     const withCustomIns: InspectionRecord[] = [

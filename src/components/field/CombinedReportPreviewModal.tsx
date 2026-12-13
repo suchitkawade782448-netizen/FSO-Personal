@@ -94,7 +94,7 @@ export default function CombinedReportPreviewModal({
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return allInScope.filter((r) => {
+    const matched = allInScope.filter((r) => {
       if (statusFilter === 'pending' && r.isCompleted) return false;
       if (statusFilter === 'completed' && !r.isCompleted) return false;
       if (!q) return true;
@@ -103,6 +103,13 @@ export default function CombinedReportPreviewModal({
         r.customCells.some((c) => c.toLowerCase().includes(q)) ||
         r.sourceLabel.toLowerCase().includes(q)
       );
+    });
+    return matched.map((r, idx) => {
+      const cells: OfficialRegisterExportRow['cells'] = [
+        String(idx + 1),
+        ...r.cells.slice(1),
+      ] as OfficialRegisterExportRow['cells'];
+      return { ...r, cells };
     });
   }, [allInScope, statusFilter, search]);
 
@@ -369,7 +376,7 @@ export default function CombinedReportPreviewModal({
         </div>
 
         {/* Exact Column Table Preview */}
-        <div className="flex-1 min-h-[200px] overflow-auto pane-scroll overscroll-contain bg-canvas/40">
+        <div className="flex-1 min-h-0 overflow-auto pane-scroll overscroll-contain bg-canvas/40">
           {filteredRows.length === 0 ? (
             <div className="p-10 text-center text-xs text-ink-muted">
               No records match this filter yet. Import your Excel register, log visits manually, or upload inspection PDFs first.
