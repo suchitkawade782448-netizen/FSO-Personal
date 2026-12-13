@@ -105,9 +105,12 @@ export default function TopNavBar({
       <div className="flex items-center justify-between gap-2 min-w-0">
         {/* Left: Compact App Brand */}
         <Link href="/" className="flex items-center gap-2 min-w-0 shrink sm:shrink-0 group">
-          <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-brand to-brand-accent text-brand-fg font-bold text-sm shadow-xs group-hover:scale-105 transition-transform shrink-0">
-            F
-          </span>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/icons/icon.svg"
+            alt="FSO Assistant"
+            className="h-8 w-8 rounded-xl shadow-xs group-hover:scale-105 transition-transform shrink-0"
+          />
           <div className="min-w-0 leading-tight">
             <div className="flex items-center gap-1.5">
               <span className="text-xs sm:text-sm font-bold text-ink truncate max-w-[125px] sm:max-w-[160px]">

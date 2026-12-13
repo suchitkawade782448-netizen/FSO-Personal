@@ -44,9 +44,12 @@ function LoginFormInner() {
     <div className="min-h-[100dvh] flex items-center justify-center p-4">
       <div className="w-full max-w-sm fso-card bg-surface border border-line rounded-3xl p-6 space-y-5 shadow-xl">
         <div className="text-center space-y-2">
-          <div className="mx-auto w-12 h-12 rounded-2xl bg-gradient-to-br from-brand to-brand-accent text-brand-fg flex items-center justify-center font-bold text-lg shadow-sm">
-            F
-          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/icons/icon.svg"
+            alt="Maharashtra FDA FSO Assistant"
+            className="mx-auto w-14 h-14 rounded-2xl shadow-md"
+          />
           <div>
             <h1 className="text-lg font-bold text-ink">Maharashtra FDA · FSO Assistant</h1>
             <p className="text-xs text-ink-muted mt-0.5">

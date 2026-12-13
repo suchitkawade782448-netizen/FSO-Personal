@@ -1,7 +1,64 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" rx="112" fill="#0f172a"/>
-  <rect x="44" y="44" width="424" height="424" rx="88" fill="#1e293b" stroke="#ec4899" stroke-width="14"/>
-  <path d="M168 148h176v44H218v52h104v42H218v86h-50V148z" fill="#f8fafc"/>
-  <circle cx="348" cy="340" r="54" fill="#ec4899"/>
-  <path d="M324 340l16 16 32-34" fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f472b6"/>
+      <stop offset="48%" stop-color="#db2777"/>
+      <stop offset="100%" stop-color="#831843"/>
+    </linearGradient>
+    <radialGradient id="topGlow" cx="24%" cy="18%" r="65%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shieldGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#fce7f3"/>
+    </linearGradient>
+    <linearGradient id="checkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <filter id="shieldShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#500724" flood-opacity="0.34"/>
+    </filter>
+  </defs>
+
+  <!-- Squircle Background -->
+  <rect width="512" height="512" rx="116" fill="url(#bgGrad)"/>
+  <rect width="512" height="512" rx="116" fill="url(#topGlow)"/>
+  <rect x="14" y="14" width="484" height="484" rx="104" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="4"/>
+
+  <!-- Official Food Safety Shield -->
+  <g filter="url(#shieldShadow)">
+    <path
+      d="M256 84 C298 112 346 122 392 126 C396 226 374 338 256 426 C138 338 116 226 120 126 C166 122 214 112 256 84 Z"
+      fill="url(#shieldGrad)"
+    />
+    <!-- Subtle Inner Crest Border -->
+    <path
+      d="M256 106 C292 129 332 138 370 142 C372 228 354 322 256 399 C158 322 140 228 142 142 C180 138 220 129 256 106 Z"
+      fill="none"
+      stroke="#fbcfe8"
+      stroke-width="5"
+    />
+  </g>
+
+  <!-- Stylized Fresh Leaf Accent (Top of Shield) -->
+  <path
+    d="M256 140 C282 140 302 158 302 182 C278 184 258 166 256 140 Z"
+    fill="#10b981"
+  />
+  <path
+    d="M256 140 C232 148 218 166 220 188 C242 186 256 168 256 140 Z"
+    fill="#34d399"
+  />
+
+  <!-- Crisp Inspection Checkmark -->
+  <path
+    d="M192 260 L236 306 L326 210"
+    fill="none"
+    stroke="url(#checkGrad)"
+    stroke-width="32"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
 </svg>
